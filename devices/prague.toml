@@ -1,0 +1,58 @@
+# REDMI K90 Max (prague), MediaTek Dimensity 9500 (MT6993).
+# First-cut port from the validated dali (K80 Ultra) Skyward 0.6.1 config.
+# Display geometry / density from stock OS4.0.6.0 vendor_boot (ro.sf.lcd_density=480).
+
+[device]
+codename = "prague"
+brand = "Redmi"
+model = "REDMI K90 Max"
+os_version_prop = "ro.mi.os.version.incremental"
+edl = false
+ab = true
+soc = { hans = "天玑 9500", hant = "天璣 9500", en = "MediaTek Dimensity 9500" }
+
+[display]
+width = 1280
+height = 2772
+density = 480
+diagonal = 6.83
+backlight = "/sys/class/leds/lcd-backlight"
+keep_panel_active = true
+
+[modules]
+load = ["p73", "xiaomi_touch_prague", "goodix_core_prague"]
+sources = ["vendor_boot", "system_dlkm", "vendor_dlkm"]
+
+# prague's touch panel is a Goodix one behind Xiaomi's touch layer. Its input
+# device only reports finger coordinates once raw mode is switched off; the
+# stock system does the same through the touch feature service.
+[touch]
+writes = [{ path = "/sys/class/touch/touch_dev/enable_touch_raw", value = "0" }]
+
+[update]
+server = "https://update.miui.com/updates/miotaV3.php"
+partition = "vendor_boot"
+
+[partitions]
+mounted = ["persist"]
+
+[backup]
+efs = ["nvram", "nvdata", "nvcfg"]
+
+[[owners]]
+paths = ["/dev/tee0", "/dev/teepriv0", "/dev/rpmb0", "/dev/ufs-bsg0"]
+user = "system"
+group = "system"
+mode = 0o660
+
+[[owners]]
+paths = ["/dev/p73"]
+user = "nfc"
+group = "nfc"
+mode = 0o660
+
+[stock]
+version = "OS4.0.6.0.XAACNXM"
+package = "https://cdnorg.d.miui.com/OS4.0.6.0.XAACNXM/prague-ota_full-OS4.0.6.0.XAACNXM-user-17.0-caca5f793d.zip"
+partition = "vendor_boot"
+recovery = "55e3813234dd0764dd2b96086a10f9f15e8274caa8fddb30b440bb0b858ab2b1"
