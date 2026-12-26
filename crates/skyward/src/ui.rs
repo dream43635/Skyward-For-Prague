@@ -1506,8 +1506,9 @@ impl<'a> Pages<'a> {
             surface.settle()?;
         }
         // The startup screen: the K20 Pro Skyward splash, shown while the
-        // rest of recovery comes up.
-        if let Some(splash) = skyward_ui::splash::startup(w, h) {
+        // rest of recovery comes up, in the pages' dark or light mode.
+        let dark = kept.held().is_some_and(|s| s.dark);
+        if let Some(splash) = skyward_ui::splash::startup(w, h, dark) {
             // The page's own backlight is only raised once the first page is
             // on screen; light the panel for the splash at the brightness the
             // settings keep (the pages' own default with no settings yet), so
