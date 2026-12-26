@@ -307,6 +307,10 @@ const FOLDER: &[Part] = &[add(Shape::Fill(
 /// across; on a tile it is drawn as wide as the widest stock glyphs.
 const FOLDER_SCALE: f32 = 18.6 / 21.0;
 
+/// The spanner is traced a little larger than the stock glyphs, so on a tile
+/// it is drawn a little smaller to sit as lightly as they do.
+const WRENCH_SCALE: f32 = 0.86;
+
 const LOG: &[Part] = &[
     add(Shape::Fill("M10.3,4.8H17.7A3,3 0 0 1 20.7,7.8V20.2A3,3 0 0 1 17.7,23.2H10.3A3,3 0 0 1 7.3,20.2V7.8A3,3 0 0 1 10.3,4.8Z")),
     cut(Shape::Line("M10.6,10H17.4", 1.8)),
@@ -384,7 +388,7 @@ fn outline(icon: Icon) -> (&'static [Part], f32) {
         Icon::Wlan => (WLAN, 1.0),
         Icon::Battery => (BATTERY, 1.0),
         Icon::Systems => (SYSTEMS, 1.0),
-        Icon::Wrench => (WRENCH, 1.0),
+        Icon::Wrench => (WRENCH, WRENCH_SCALE),
     }
 }
 
