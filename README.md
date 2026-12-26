@@ -23,7 +23,7 @@ Skyward 是用 Rust 从零编写的 recovery：解密 data、安装与 OTA 更�
 | OTG 主机模式 + U 盘（FAT32 / exFAT） | 可用（`devices/prague.d/prague-otg.sh` 开机自启，插上 OTG 自动切 host） |
 | WLAN | 可用（`devices/prague.d/prague-wlan.sh` 开机自启，自动连上保存过的网络） |
 | 自动更新（连上 Wi-Fi 后从本仓库 GitHub Release 下载并刷入） | 可用（v0.1 起，见「自动更新」） |
-| 振动 | 未适配 |
+| 振动 | 可用（v0.2.4已修） |
 | U 盘 NTFS | 不支持（内核未编译 NTFS） |
 
 > 本仓库只含源码与脚本，**不包含**小米原厂镜像（`vendor_boot` 等）和编译好的体积较大的二进制产物。你需要从自己的系统包/手机里取原厂 `vendor_boot.img` 作为基底，见「构建」。
