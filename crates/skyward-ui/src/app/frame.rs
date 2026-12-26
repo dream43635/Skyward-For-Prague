@@ -205,7 +205,7 @@ impl Fold {
 /// who made the recovery, which stay put while the cards scroll, and the
 /// cards' coverage row by row.
 pub struct HeroArt {
-    pub wordmark: Sprite,
+    pub wordmark: Canvas,
     pub version: Sprite,
     pub author: Sprite,
     pub rebuilder: Sprite,

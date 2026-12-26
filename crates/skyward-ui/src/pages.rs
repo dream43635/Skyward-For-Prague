@@ -633,7 +633,7 @@ pub fn about(cx: &Ctx) -> Frame {
     let (out, summary_top, bottom) = about_cards(cx, &mut c);
     let canvas = fit(c, t, bottom);
     let art = HeroArt {
-        wordmark: widgets::wordmark(t, f, "Skyward", m.dp(233.7), m.dp(37.8)),
+        wordmark: widgets::logo(),
         version: widgets::version_line(t, f, PORT_VERSION),
         author: widgets::author_line(t, f, AUTHOR),
         rebuilder: widgets::rebuilder_line(t, f, "K90 Max 适配：Micro_Luobo"),
