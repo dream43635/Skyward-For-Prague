@@ -84,8 +84,9 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::BackupName => backup_name(cx),
         Screen::BackupJob => backup_job(cx),
         Screen::Advanced => advanced(cx),
-    Screen::Calculator => calculator(cx),
-    Screen::Tools => tools(cx),
+        Screen::Calculator => calculator(cx),
+        Screen::Clock => clock(cx),
+        Screen::Tools => tools(cx),
         Screen::Files => files(cx),
         Screen::FileInfo => file_info(cx),
         Screen::Permissions => permissions(cx),
@@ -465,6 +466,7 @@ pub fn tools(cx: &Ctx) -> Frame {
     let top = t.m.content_top;
     let list = widgets::list(&mut c, t, f, top, &[
         Row::new(l.among("计算器", "計算器", "Calculator")).icon(BLUE, Icon::More),
+        Row::new(l.among("时钟", "時鐘", "Clock")).icon(BLUE, Icon::More),
         Row::new(l.among("手电筒", "手電筒", "Flashlight"))
             .icon(ORANGE, Icon::More)
             .trail(Trail::Value(if cx.state.torch_on {
@@ -473,8 +475,33 @@ pub fn tools(cx: &Ctx) -> Frame {
                 l.among("关", "關", "Off")
             })),
     ]);
-    let out = hits(&list.rows, &[Action::Open(Screen::Calculator), Action::Torch]);
+    let out = hits(&list.rows, &[Action::Open(Screen::Calculator), Action::Open(Screen::Clock), Action::Torch]);
     Frame::new(t, c, out, l.among("工具", "工具", "Tools"), top)
+}
+
+/// A clock: the time and today's date. The page is redrawn when the minute
+/// turns (see `read_clock`), so the time is shown to the minute.
+pub fn clock(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = page(cx);
+    let top = t.m.content_top;
+    let w = t.m.w as f32;
+
+    let time = fmt::clock(s.now, s.zone());
+
+    let face = (top + t.m.dp(150.0)).min(t.m.h as f32 * 0.40);
+    let px = c.fitting(&f.display, &time, t.m.dp(112.0), w - t.m.margin * 2.0);
+    c.text_center(&f.display, &time, w / 2.0, face, px, t.pal.text);
+    c.text_center_in(
+        &f.body,
+        &fmt::date(l, s.now, s.zone()),
+        w / 2.0,
+        face + t.m.dp(76.0),
+        t.m.dp(22.0),
+        t.pal.subtitle,
+        w - t.m.margin * 2.0,
+    );
+    Frame::new(t, c, Vec::new(), l.among("时钟", "時鐘", "Clock"), top)
 }
 
 /// A pocket calculator: the expression and the result at the top, the

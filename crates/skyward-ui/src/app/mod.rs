@@ -134,6 +134,8 @@ pub enum Screen {
     Advanced,
     /// A pocket calculator.
     Calculator,
+    /// A clock: the time and today's date.
+    Clock,
     /// Everyday tools: a calculator, the torch, and more to come.
     Tools,
     Files,
