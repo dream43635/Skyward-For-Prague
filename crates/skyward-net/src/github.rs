@@ -77,6 +77,16 @@ struct Message {
     message: String,
 }
 
+/// `0.1` and `0.1.0` are the same version: semver wants all three numbers,
+/// and a port may tag its releases with only the first two.
+fn padded(text: &str) -> String {
+    if text.split('.').count() == 2 {
+        format!("{text}.0")
+    } else {
+        text.to_string()
+    }
+}
+
 /// The newest release that `answer`, GitHub's answer at [`LATEST`], tells
 /// of, and its zip for the phone `codename` names, as the build of version
 /// `running` sees it.
@@ -84,8 +94,8 @@ pub fn newest(answer: &str, codename: &str, running: &str) -> Result<Newest> {
     let release: Release = serde_json::from_str(answer).context("read GitHub's answer")?;
     let tag = release.tag_name;
     let version = tag.strip_prefix('v').with_context(|| format!("the newest release is tagged {tag}, which is not v and a version"))?;
-    let newest = semver::Version::parse(version).with_context(|| format!("the newest release is tagged {tag}"))?;
-    let this = semver::Version::parse(running).with_context(|| format!("this build's version is {running}"))?;
+    let newest = semver::Version::parse(&padded(version)).with_context(|| format!("the newest release is tagged {tag}"))?;
+    let this = semver::Version::parse(&padded(running)).with_context(|| format!("this build's version is {running}"))?;
     // Each zip is named skyward-, the tag, the phone's codename, and the
     // stock build the image is made on.
     let start = format!("skyward-{tag}-{codename}-");
