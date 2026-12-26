@@ -12,7 +12,7 @@ Skyward 是用 Rust 从零编写的 recovery：解密 data、安装与 OTA 更�
 
 ## 状态
 
-在真机上验证过（OS4.0.6.0.XAACNXM，Android 17，内核 `6.12.69-android16-6-g586bfab1b9c5-abogki536749445-4k`）：
+在真机上验证过（OS4.0.6.0.XAACNXM，OS4.0.7.0.XAACNXM也可以，Android 17，内核 `6.12.69-android16-6-g586bfab1b9c5-abogki536749445-4k`）：
 
 | 功能 | 状态 |
 | --- | --- |
