@@ -1082,6 +1082,22 @@ impl Fade {
     }
 }
 
+/// The lock sheet sliding on after the finger let it go: where it started,
+/// where it is bound, since when, and how it eases there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LockAnim {
+    from: f32,
+    to: f32,
+    since: u64,
+    ease: Ease,
+}
+
+impl LockAnim {
+    fn at(&self, now: u64) -> f32 {
+        self.from + (self.to - self.from) * self.ease.progress(now.saturating_sub(self.since))
+    }
+}
+
 /// How the bar's title comes and goes: sharpening in on a spring and
 /// blurring away on a quicker one, or on the About page, fading in a
 /// straight line together with the bar.
@@ -1386,6 +1402,20 @@ pub struct App {
     /// while other pages show.
     term: Option<Term>,
     display_on: bool,
+    /// Whether the lock screen is up: it comes up with the first light after
+    /// the panel went dark, and a swipe up on it puts it away.
+    locked: bool,
+    /// The panel went dark, so the next light brings the lock screen.
+    lock_after_wake: bool,
+    /// The finger on the lock screen and where it came down, while it slides.
+    lock_start: Option<(u32, f32)>,
+    /// How far up the lock sheet has slid, in pixels.
+    lock_slide: f32,
+    /// The sheet sliding on to let the page in, or back down, after the
+    /// finger let go.
+    lock_anim: Option<LockAnim>,
+    /// A canvas the lock sheet is drawn on while it slides over the page.
+    lock_canvas: Option<Canvas>,
     /// When the screen was last touched or a key pressed; set on the first
     /// tick, so the time before the UI started does not count.
     active: Option<u64>,
@@ -1501,6 +1531,12 @@ impl App {
             glow: None,
             term: None,
             display_on: true,
+            locked: false,
+            lock_after_wake: false,
+            lock_start: None,
+            lock_slide: 0.0,
+            lock_anim: None,
+            lock_canvas: None,
             active: None,
             woke_at: None,
             bright: full_brightness(),
@@ -1685,6 +1721,7 @@ impl App {
             chord,
             sidebar,
             self.lock_deadline(),
+            self.lock_slide_deadline(),
         ]
         .into_iter()
             .flatten()
@@ -1796,6 +1833,9 @@ impl App {
             self.dirty = true;
         }
         self.tick_lock(now);
+        if self.tick_lock_slide(now) {
+            self.dirty = true;
+        }
         if self.blink_at(now).is_some_and(|(on, _)| on != self.caret_shown) || self.morph.is_some() || self.turn.is_some() {
             self.dirty = true;
         }

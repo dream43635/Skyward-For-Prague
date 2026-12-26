@@ -202,10 +202,74 @@ impl App {
         if charge < 1.0 {
             self.compose_page(out, f, info, clock, now);
         }
+        if self.locked || self.lock_slide > 0.0 {
+            self.compose_lock(out, f);
+        }
         if charge > 0.0 {
             self.compose_charging(out, f, info, charge, now);
         }
         out.dim(self.curtain.level(now));
+    }
+
+    /// The lock sheet over the page: the clock and date, a padlock, and the
+    /// hint to slide a finger up. While it slides up after the finger it
+    /// carries its content with it, its bottom corners rounded so the page
+    /// shows round them as a card lifted away.
+    fn compose_lock(&mut self, out: &mut Canvas, f: &Fonts) {
+        let t = self.full_theme();
+        let l = self.state.lang;
+        let time = fmt::clock(self.state.now, self.state.zone());
+        let date = fmt::date(l, self.state.now, self.state.zone());
+        let hint = l.among("上滑解锁", "上滑解鎖", "Swipe up to unlock");
+        let paint = |c: &mut Canvas| {
+            let (w, h) = (c.w as f32, c.h as f32);
+            c.fill_rect(0.0, 0.0, w, h, t.pal.bg);
+            let px = t.m.dp(96.0);
+            c.text_center(&f.display, &time, w / 2.0, h * 0.24, px, t.pal.text);
+            c.text_center_in(
+                &f.body,
+                &date,
+                w / 2.0,
+                h * 0.24 + t.m.dp(72.0),
+                t.m.dp(22.0),
+                t.pal.subtitle,
+                w - t.m.margin * 2.0,
+            );
+            crate::icons::glyph(c, crate::icons::Icon::Lock, w / 2.0, h * 0.56, t.m.dp(46.0), t.pal.subtitle);
+            c.text_center(&f.body, hint, w / 2.0, h - t.m.dp(130.0), t.m.dp(22.0), t.pal.subtitle);
+            crate::icons::glyph(c, crate::icons::Icon::Install, w / 2.0, h - t.m.dp(84.0), t.m.dp(30.0), t.pal.subtitle);
+        };
+        let h = out.h as f32;
+        let slide = self.lock_slide.clamp(0.0, h);
+        if slide <= 0.5 {
+            paint(out);
+            return;
+        }
+        let mut sheet = self.lock_canvas.take().unwrap_or_else(|| Canvas::new(out.w, out.h));
+        paint(&mut sheet);
+        // Round the bottom corners of the sheet where it has left the
+        // screen's edge: the page underneath shows round them.
+        let r = t.m.dp(24.0);
+        let (wi, hi) = (sheet.w, sheet.h);
+        let (wf, hf) = (wi as f32, hi as f32);
+        let rpx = (r.ceil() as u32).min(hi);
+        for dy in 0..rpx {
+            let y = hi - rpx + dy;
+            let yy = y as f32 + 0.5 - (hf - r);
+            for dx in 0..rpx {
+                let xl = dx as f32 + 0.5 - r;
+                let xx = wi - rpx + dx;
+                let xr = xx as f32 + 0.5 - (wf - r);
+                if xl * xl + yy * yy > r * r {
+                    sheet.data[((y * wi + dx) * 4 + 3) as usize] = 0;
+                }
+                if xr * xr + yy * yy > r * r {
+                    sheet.data[((y * wi + xx) * 4 + 3) as usize] = 0;
+                }
+            }
+        }
+        out.lay(&sheet, 0, -(slide.round() as i32), 1.0);
+        self.lock_canvas = Some(sheet);
     }
 
     /// The charging screen, `level` of the way over the page drawn on `out`.

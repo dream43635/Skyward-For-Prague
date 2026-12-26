@@ -35,6 +35,48 @@ impl App {
             }
             return Vec::new();
         }
+        // The lock sheet: a finger drags it up after the page, a lift sends
+        // it on off the screen or back down, and a tap only keeps the panel
+        // awake.
+        if self.locked {
+            self.stir(now);
+            let h = self.h as f32;
+            match ev {
+                Touch::Down(finger, _, y) => {
+                    if self.lock_start.is_none() {
+                        self.lock_anim = None;
+                        self.lock_start = Some((finger, y + self.lock_slide));
+                    }
+                }
+                Touch::Move(finger, _, y) => {
+                    if let Some((lf, y0)) = self.lock_start
+                        && lf == finger
+                    {
+                        self.lock_slide = (y0 - y).clamp(0.0, h);
+                        self.dirty = true;
+                    }
+                }
+                Touch::Up(finger) => {
+                    if let Some((lf, _)) = self.lock_start
+                        && lf == finger
+                    {
+                        self.lock_start = None;
+                        let need = (h * 0.10).max(120.0);
+                        let from = self.lock_slide;
+                        if from > 0.0 {
+                            let (to, ease) = if from >= need {
+                                (h, Ease::Out(260, 3))
+                            } else {
+                                (0.0, Ease::Spring(0.32))
+                            };
+                            self.lock_anim = Some(LockAnim { from, to, since: now, ease });
+                            self.dirty = true;
+                        }
+                    }
+                }
+            }
+            return Vec::new();
+        }
         // A finger landing just after the panel lit only keeps it awake.
         if down && self.just_woke(now) {
             self.stir(now);

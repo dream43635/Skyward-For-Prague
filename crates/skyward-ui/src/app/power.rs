@@ -35,6 +35,14 @@ impl App {
             self.darkening = None;
             self.curtain.set(true, now);
         }
+        if self.lock_after_wake {
+            self.lock_after_wake = false;
+            self.locked = true;
+            self.lock_start = None;
+            self.lock_slide = 0.0;
+            self.lock_anim = None;
+            self.dirty = true;
+        }
         self.woke_at = Some(now);
         self.stir(now);
     }
@@ -98,6 +106,11 @@ impl App {
         self.darkening = self.panel(now);
         self.curtain.set(false, now);
         self.display_on = false;
+        self.lock_after_wake = true;
+        self.locked = false;
+        self.lock_start = None;
+        self.lock_slide = 0.0;
+        self.lock_anim = None;
         self.bright = full_brightness();
         match std::mem::replace(&mut self.drag, Drag::Idle) {
             Drag::Confirm { .. } => {
@@ -126,6 +139,30 @@ impl App {
             sp.stop_motion();
         }
         self.end_turn();
+    }
+
+    /// When the lock sheet next has to move on its own: at once while it
+    /// slides after the finger.
+    pub(super) fn lock_slide_deadline(&self) -> Option<u64> {
+        (self.display_on && self.lock_anim.is_some()).then_some(0)
+    }
+
+    /// Move the lock sheet on after the finger let go: up off the screen to
+    /// let the page in, or back down over it. Gives whether it moved.
+    pub(super) fn tick_lock_slide(&mut self, now: u64) -> bool {
+        let Some(anim) = self.lock_anim else { return false };
+        let done = anim.ease.progress(now.saturating_sub(anim.since)) >= 1.0;
+        if done {
+            self.lock_anim = None;
+            self.lock_slide = 0.0;
+            if anim.to > 0.0 {
+                self.locked = false;
+                self.lock_start = None;
+            }
+        } else {
+            self.lock_slide = anim.at(now);
+        }
+        true
     }
 
     /// A page sliding over another comes to rest at once.
