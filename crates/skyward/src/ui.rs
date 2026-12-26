@@ -1509,10 +1509,13 @@ impl<'a> Pages<'a> {
         // rest of recovery comes up.
         if let Some(splash) = skyward_ui::splash::startup(w, h) {
             // The page's own backlight is only raised once the first page is
-            // on screen, and the pages start dim; light the panel for the
-            // splash so it is not shown in the dark.
+            // on screen; light the panel for the splash at the brightness the
+            // settings keep (the pages' own default with no settings yet), so
+            // it matches the page that follows instead of coming up in the
+            // dark or brighter than the pages.
             if let Ok(mut light) = Backlight::open(cfg.display.backlight.as_deref()) {
-                light.show(Some(1.0))?;
+                let brightness = kept.held().map_or(skyward_ui::app::START_BRIGHTNESS, |s| s.brightness);
+                light.show(Some(brightness))?;
             }
             surface.present(&splash)?;
             std::thread::sleep(std::time::Duration::from_millis(1800));
