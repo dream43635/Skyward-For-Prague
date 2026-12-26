@@ -144,3 +144,11 @@ fastboot reboot recovery
 - dali（K80 Ultra）的 Skyward 0.6.1 移植：[KohomDon/skyward-dali](https://github.com/KohomDon/skyward-dali)；更早的 0.3.1 移植与真机验证来自 [localhosts-A/skyward](https://github.com/localhosts-A/skyward)。
 - K90 Max (prague) 适配、重编译：Micro_Luobo。
 - 本仓库不包含任何小米/联发科闭源固件；`vendor_boot` 基底请自行从设备或官方 OTA 获取。
+
+## 实机演示
+
+<img width="1280" height="2772" alt="b9f47fedf126d051e44d78dda8b76326" src="https://github.com/user-attachments/assets/326465e3-cd1d-4ed5-819d-038dddb63e04" />
+<img width="1280" height="2772" alt="9fab3a577fbfe141dcac5f4092d63fff" src="https://github.com/user-attachments/assets/9227fc5c-cc8f-4a9e-9039-ade9a381b023" />
+<img width="1280" height="2772" alt="0a1c7a6c9e404d2e5406d6b0c51e3b9a" src="https://github.com/user-attachments/assets/0c25d60a-d595-4744-a565-2e90581cb351" />
+
+
