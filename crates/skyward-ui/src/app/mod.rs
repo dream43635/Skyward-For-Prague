@@ -40,6 +40,8 @@ use std::collections::BTreeSet;
 mod act;
 mod backup;
 mod brightness;
+mod calculator;
+mod torch;
 mod decrypt;
 mod draw;
 mod editing;
@@ -71,6 +73,7 @@ mod wlan;
 
 pub use backup::*;
 pub use brightness::*;
+pub use calculator::*;
 pub use decrypt::*;
 pub use entry::*;
 pub use filesystem::*;
@@ -129,6 +132,10 @@ pub enum Screen {
     BackupJob,
     /// Tools for the experienced: files, a terminal, the logs.
     Advanced,
+    /// A pocket calculator.
+    Calculator,
+    /// Everyday tools: a calculator, the torch, and more to come.
+    Tools,
     Files,
     /// One file, and what can be done with it.
     FileInfo,
@@ -311,6 +318,10 @@ pub enum Action {
     TimeZone(usize),
     /// Speak this language.
     Language(Lang),
+    /// A key of the calculator page.
+    Calculator(CalcKey),
+    /// Turn the torch on or off.
+    Torch,
     /// Tick or untick a part of the backup, by its place in
     /// [`BACKUP_PARTS`].
     BackupPart(usize),

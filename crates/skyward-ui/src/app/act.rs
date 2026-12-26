@@ -335,6 +335,17 @@ impl App {
                 self.state.language_chosen = true;
                 self.refresh();
             }
+            Action::Calculator(key) => {
+                self.state.calculator.press(key);
+                self.refresh();
+            }
+            Action::Torch => {
+                let on = !self.state.torch_on;
+                if super::torch::set(on) {
+                    self.state.torch_on = on;
+                }
+                self.refresh();
+            }
             Action::BackupPart(k) => {
                 self.state.backup[k].toggle();
                 self.refresh();

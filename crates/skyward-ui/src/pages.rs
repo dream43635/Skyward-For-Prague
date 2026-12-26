@@ -84,6 +84,8 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::BackupName => backup_name(cx),
         Screen::BackupJob => backup_job(cx),
         Screen::Advanced => advanced(cx),
+    Screen::Calculator => calculator(cx),
+    Screen::Tools => tools(cx),
         Screen::Files => files(cx),
         Screen::FileInfo => file_info(cx),
         Screen::Permissions => permissions(cx),
@@ -307,7 +309,7 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         out.extend(hits(&first.rows, &opens));
         y = first.bottom + t.m.card_gap;
     }
-    let tool_screens = [Screen::Install, Screen::Backup, Screen::Restore, Screen::Mount, Screen::Decrypt];
+    let tool_screens = [Screen::Install, Screen::Backup, Screen::Restore, Screen::Mount, Screen::Decrypt, Screen::Tools];
     let tools_active = active.and_then(|a| tool_screens.iter().position(|&s| s == a));
     let tools = widgets::list_active(&mut c, t, f, y, &[
         Row::new(l.pick(texts::page::INSTALL)).icon(GREEN, Icon::Install),
@@ -315,6 +317,7 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         Row::new(l.pick(texts::page::RESTORE)).icon(PURPLE, Icon::Restore),
         Row::new(l.pick(texts::page::MOUNT)).icon(SLATE, Icon::Mount),
         Row::new(l.pick(texts::page::DECRYPT)).icon(BLUE, Icon::Lock).trail(Trail::Value(fmt::data(l, &cx.state.data))),
+        Row::new(l.among("工具", "工具", "Tools")).icon(SLATE, Icon::More),
     ], tools_active);
     out.extend(hits(&tools.rows, &tool_screens.map(Action::Open)));
     y = tools.bottom + t.m.card_gap;
@@ -452,6 +455,83 @@ pub fn screen_off(cx: &Ctx) -> Frame {
         widgets::footnote(&mut c, t, f, y, l.pick(texts::screen_off::STAYS_ON));
     }
     Frame::new(t, c, hits(&times.rows, &picks), l.pick(texts::page::SCREEN_TIMEOUT), top)
+}
+
+/// Everyday tools on one page: the calculator, the torch. The entries
+/// used to live on the advanced page; they now open from the home page.
+pub fn tools(cx: &Ctx) -> Frame {
+    let (t, f, l) = (cx.t, cx.f, cx.state.lang);
+    let mut c = page(cx);
+    let top = t.m.content_top;
+    let list = widgets::list(&mut c, t, f, top, &[
+        Row::new(l.among("计算器", "計算器", "Calculator")).icon(BLUE, Icon::More),
+        Row::new(l.among("手电筒", "手電筒", "Flashlight"))
+            .icon(ORANGE, Icon::More)
+            .trail(Trail::Value(if cx.state.torch_on {
+                l.among("开", "開", "On")
+            } else {
+                l.among("关", "關", "Off")
+            })),
+    ]);
+    let out = hits(&list.rows, &[Action::Open(Screen::Calculator), Action::Torch]);
+    Frame::new(t, c, out, l.among("工具", "工具", "Tools"), top)
+}
+
+/// A pocket calculator: the expression and the result at the top, the
+/// keypad below. Its arithmetic is ported from Skyward_raphael's tools.
+pub fn calculator(cx: &Ctx) -> Frame {
+    use crate::app::CalcKey;
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = page(cx);
+    let top = t.m.content_top;
+    let margin = t.m.margin;
+    let w = t.m.w as f32;
+    let calc = &s.calculator;
+
+    let expr = calc.expression();
+    let expr_px = t.m.dp(34.0);
+    let ew = c.text_width(&f.body, &expr, expr_px);
+    let expr_x = (w - margin - ew).max(margin);
+    c.text(&f.body, &expr, expr_x, top + expr_px + t.m.dp(6.0), expr_px, t.pal.subtitle, Some(w - margin * 2.0));
+
+    let d_px = c.fitting(&f.title, calc.display(), t.m.dp(104.0), w - margin * 2.0);
+    let dw = c.text_width(&f.title, calc.display(), d_px);
+    let display_baseline = top + t.m.dp(250.0);
+    c.text(&f.title, calc.display(), (w - margin - dw).max(margin), display_baseline, d_px, t.pal.text, None);
+
+    let grid_top = (top + t.m.dp(300.0)).max(t.m.h as f32 * 0.36);
+    let grid_bottom = t.m.h as f32 - t.m.bottom_margin;
+    let gap = t.m.dp(16.0);
+    let bw = (w - margin * 2.0 - gap * 3.0) / 4.0;
+    let bh = (grid_bottom - grid_top - gap * 4.0) / 5.0;
+
+    // kind: 0 digit, 1 operator, 2 function, 3 clear
+    use CalcKey::*;
+    let keys: [[(&str, CalcKey, u8); 4]; 5] = [
+        [("C", Clear, 3), ("←", Backspace, 2), ("%", Percent, 2), ("÷", Divide, 1)],
+        [("7", Digit(7), 0), ("8", Digit(8), 0), ("9", Digit(9), 0), ("×", Multiply, 1)],
+        [("4", Digit(4), 0), ("5", Digit(5), 0), ("6", Digit(6), 0), ("−", Subtract, 1)],
+        [("1", Digit(1), 0), ("2", Digit(2), 0), ("3", Digit(3), 0), ("+", Add, 1)],
+        [("±", Sign, 2), ("0", Digit(0), 0), (".", Decimal, 0), ("=", Equals, 1)],
+    ];
+    let mut out = Vec::new();
+    for (r, row) in keys.iter().enumerate() {
+        for (col, &(label, key, kind)) in row.iter().enumerate() {
+            let x = margin + col as f32 * (bw + gap);
+            let y = grid_top + r as f32 * (bh + gap);
+            let radius = (bh * 0.24).min(bw * 0.24);
+            let (fill, ink) = match kind {
+                1 => (t.pal.accent, Rgba::rgb(0xff, 0xff, 0xff)),
+                3 => (t.pal.card, t.pal.danger),
+                _ => (t.pal.card, t.pal.text),
+            };
+            c.fill_round_rect(x, y, bw, bh, radius, fill);
+            let px = c.fitting(&f.heading, label, bh * 0.42, bw * 0.72);
+            c.text_center(&f.heading, label, x + bw / 2.0, y + bh / 2.0, px, ink);
+            out.push(Hit { rect: Rect::new(x, y, bw, bh), action: Action::Calculator(key) });
+        }
+    }
+    Frame::new(t, c, out, l.among("计算器", "計算器", "Calculator"), top)
 }
 
 /// Mount manager: the slot's partitions, each with a switch to mount it

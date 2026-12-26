@@ -26,6 +26,10 @@ pub struct State {
     /// start, where otherwise it is the one the system names.
     pub language_chosen: bool,
     pub dark: bool,
+    /// The calculator's display, expression and pending operation.
+    pub calculator: Calculator,
+    /// Whether the torch was turned on from the tools page.
+    pub torch_on: bool,
     /// The screen's brightness, as a share of the panel's normal maximum.
     pub brightness: f32,
     /// How long the screen stays on with nothing touched, by its place in
@@ -290,6 +294,8 @@ impl Default for State {
             lang: Lang::Hans,
             language_chosen: false,
             dark: false,
+            calculator: Calculator::default(),
+            torch_on: false,
             brightness: START_BRIGHTNESS,
             // Two minutes.
             screen_off: 3,

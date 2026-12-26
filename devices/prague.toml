@@ -25,7 +25,7 @@ backlight = "/sys/class/leds/lcd-backlight"
 keep_panel_active = true
 
 [modules]
-load = ["p73", "xiaomi_touch_prague", "goodix_core_prague"]
+load = ["p73", "xiaomi_touch_prague", "goodix_core_prague", "mcupm_v3", "mtk_peak_power_budget", "flashlight", "leds-mt6379", "leds-mt6379pmic"]
 sources = ["vendor_boot", "system_dlkm", "vendor_dlkm"]
 
 # prague's touch panel is a Goodix one behind Xiaomi's touch layer. Its input
