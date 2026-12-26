@@ -18,6 +18,7 @@ pub mod pages;
 pub mod search;
 pub mod settings;
 pub mod slots;
+pub mod splash;
 pub mod sprite;
 pub mod surface;
 pub mod term;

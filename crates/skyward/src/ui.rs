@@ -1505,6 +1505,12 @@ impl<'a> Pages<'a> {
             surface.present(&Canvas::new(w, h))?;
             surface.settle()?;
         }
+        // The startup screen: the K20 Pro Skyward splash, shown while the
+        // rest of recovery comes up.
+        if let Some(splash) = skyward_ui::splash::startup(w, h) {
+            surface.present(&splash)?;
+            std::thread::sleep(std::time::Duration::from_millis(1800));
+        }
         eprintln!("display {}", surface.describe());
         let inputs = Inputs::open(w, h, cfg.touch.writes.clone())?;
         let started = Instant::now();
