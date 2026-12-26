@@ -40,7 +40,7 @@ writes = [{ path = "/sys/class/touch/touch_dev/enable_touch_raw", value = "0" }]
 [haptics]
 click = 5
 resonance = "/sys/class/leds/aw_vibrator/f0"
-strength = { lightest = 0.25, strongest = 0.75 }
+strength = { lightest = 0.5, strongest = 1.0 }
 
 # MT6993 WLAN (MT6653): conninfra / NVRAM / calibration beyond loading the
 # modules; prague-wlan.sh does that on every enable, the same bring-up the
