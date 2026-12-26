@@ -318,7 +318,7 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         Row::new(l.pick(texts::page::RESTORE)).icon(PURPLE, Icon::Restore),
         Row::new(l.pick(texts::page::MOUNT)).icon(SLATE, Icon::Mount),
         Row::new(l.pick(texts::page::DECRYPT)).icon(BLUE, Icon::Lock).trail(Trail::Value(fmt::data(l, &cx.state.data))),
-        Row::new(l.among("工具", "工具", "Tools")).icon(SLATE, Icon::More),
+        Row::new(l.among("工具", "工具", "Tools")).icon(PURPLE, Icon::Wrench),
     ], tools_active);
     out.extend(hits(&tools.rows, &tool_screens.map(Action::Open)));
     y = tools.bottom + t.m.card_gap;
@@ -458,13 +458,15 @@ pub fn screen_off(cx: &Ctx) -> Frame {
     Frame::new(t, c, hits(&times.rows, &picks), l.pick(texts::page::SCREEN_TIMEOUT), top)
 }
 
-/// Everyday tools on one page: the calculator, the torch. The entries
-/// used to live on the advanced page; they now open from the home page.
+/// Everyday tools on one page: the file manager, the calculator, the clock
+/// and the torch. The entries used to live on the advanced page; they now
+/// open from the home page.
 pub fn tools(cx: &Ctx) -> Frame {
     let (t, f, l) = (cx.t, cx.f, cx.state.lang);
     let mut c = page(cx);
     let top = t.m.content_top;
     let list = widgets::list(&mut c, t, f, top, &[
+        Row::new(l.pick(texts::page::FILES)).icon(BLUE, Icon::Folder),
         Row::new(l.among("计算器", "計算器", "Calculator")).icon(BLUE, Icon::More),
         Row::new(l.among("时钟", "時鐘", "Clock")).icon(BLUE, Icon::More),
         Row::new(l.among("手电筒", "手電筒", "Flashlight"))
@@ -475,7 +477,12 @@ pub fn tools(cx: &Ctx) -> Frame {
                 l.among("关", "關", "Off")
             })),
     ]);
-    let out = hits(&list.rows, &[Action::Open(Screen::Calculator), Action::Open(Screen::Clock), Action::Torch]);
+    let out = hits(&list.rows, &[
+        Action::Open(Screen::Files),
+        Action::Open(Screen::Calculator),
+        Action::Open(Screen::Clock),
+        Action::Torch,
+    ]);
     Frame::new(t, c, out, l.among("工具", "工具", "Tools"), top)
 }
 
@@ -617,7 +624,7 @@ pub fn mount(cx: &Ctx) -> Frame {
 }
 
 /// Who made the recovery, as the About page names them under its version.
-const AUTHOR: &str = "原作者：Kirk Lin";
+const AUTHOR: &str = "© 2026 Kirk Lin";
 
 /// About this device, modelled on the stock「我的设备」: the wordmark, the
 /// version and its author over a moving colour field, and the summary,
@@ -2427,7 +2434,6 @@ pub fn advanced(cx: &Ctx) -> Frame {
     let mut c = page(cx);
     let top = t.m.content_top;
     let tools = widgets::list(&mut c, t, f, top, &[
-        Row::new(l.pick(texts::page::FILES)).icon(BLUE, Icon::Folder),
         Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
         Row::new(l.pick(texts::page::RELABEL)).icon(PURPLE, Icon::Shield),
         Row::new(l.pick(texts::page::FILESYSTEMS)).icon(RED, Icon::Mount),
@@ -2435,7 +2441,6 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Row::new(l.pick(texts::page::UPDATE)).icon(GREEN, Icon::Layers).trail(Trail::Value(update_value(cx))),
     ]);
     let out = hits(&tools.rows, &[
-        Action::Open(Screen::Files),
         Action::Open(Screen::Terminal),
         Action::Open(Screen::Relabel),
         Action::Open(Screen::Filesystems),

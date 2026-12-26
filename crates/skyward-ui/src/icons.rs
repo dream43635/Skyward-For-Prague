@@ -65,6 +65,8 @@ pub enum Icon {
     Battery,
     /// Two phones, the one behind showing round the one in front.
     Systems,
+    /// An open-ended spanner: the wrench the tools entry shows.
+    Wrench,
 }
 
 /// The stock icons' box: every outline here is laid out in it.
@@ -305,6 +307,10 @@ const FOLDER: &[Part] = &[add(Shape::Fill(
 /// across; on a tile it is drawn as wide as the widest stock glyphs.
 const FOLDER_SCALE: f32 = 18.6 / 21.0;
 
+/// The spanner is traced a little larger than the stock glyphs, so on a tile
+/// it is drawn a little smaller to sit as lightly as they do.
+const WRENCH_SCALE: f32 = 0.86;
+
 const LOG: &[Part] = &[
     add(Shape::Fill("M10.3,4.8H17.7A3,3 0 0 1 20.7,7.8V20.2A3,3 0 0 1 17.7,23.2H10.3A3,3 0 0 1 7.3,20.2V7.8A3,3 0 0 1 10.3,4.8Z")),
     cut(Shape::Line("M10.6,10H17.4", 1.8)),
@@ -346,6 +352,17 @@ const SYSTEMS: &[Part] = &[
     cut(Shape::Line("M14.4,20.2H18", 1.3)),
 ];
 
+/// The spanner: an outline traced from the wrench the user gave, an
+/// open-ended head at the upper right and a rounded handle to the lower
+/// left.
+const WRENCH: &[Part] = &[add(Shape::Fill(
+    "M16.41,3.70 L18.60,3.70 L18.82,3.92 L19.48,3.92 L20.14,4.36 L20.14,5.01 L17.51,7.64 L17.29,8.08 L17.51,9.18 L18.38,10.27\
+     L19.92,10.71 L20.79,10.27 L21.01,9.84 L22.99,8.08 L22.99,7.86 L23.64,7.86 L23.86,8.08 L24.08,8.52 L24.08,9.40 L24.30,9.62\
+     L24.30,11.37 L23.64,13.12 L21.45,15.53 L19.70,16.63 L17.29,16.85 L17.07,16.63 L15.31,16.41 L7.86,23.86 L6.77,24.30\
+     L5.45,24.08 L4.80,23.64 L3.92,22.55 L3.70,21.23 L4.14,20.14 L11.59,12.69 L11.59,12.03 L11.15,10.93 L11.15,9.18 L11.81,7.43\
+     L12.47,6.55 L13.78,5.45 L14.00,5.01 L14.88,4.36 Z",
+))];
+
 /// What `icon`'s glyph is drawn from, and at what share of its size.
 fn outline(icon: Icon) -> (&'static [Part], f32) {
     match icon {
@@ -371,6 +388,7 @@ fn outline(icon: Icon) -> (&'static [Part], f32) {
         Icon::Wlan => (WLAN, 1.0),
         Icon::Battery => (BATTERY, 1.0),
         Icon::Systems => (SYSTEMS, 1.0),
+        Icon::Wrench => (WRENCH, WRENCH_SCALE),
     }
 }
 
