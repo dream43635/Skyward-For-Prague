@@ -573,7 +573,11 @@ impl App {
             art.author.draw_scaled(out, 0.0, 0.0, 1.0 - 0.1 * v, t.hero.version, 1.0 - v);
             art.rebuilder.draw_scaled(out, 0.0, 0.0, 1.0 - 0.1 * v, t.hero.version, 1.0 - v);
             let l = ((scroll - range) / m.dp(ABOUT_LOGO_FADE_DP)).clamp(0.0, 1.0);
-            glow::ink_wordmark(out, &field, &glow.look().ink, &art.wordmark, 1.0 - 0.1 * l, 1.0 - l, fade, dither);
+            // The logo keeps its own colours; it is centred a little above
+            // the version line so the larger wordmark clears it.
+            let logo_y = m.dp(224.0) - art.wordmark.h as f32 / 2.0;
+            let logo_x = (out.w as f32 - art.wordmark.w as f32) / 2.0 + m.dp(6.0);
+            out.lay(&art.wordmark, logo_x.round() as i32, logo_y.round() as i32, 1.0 - l);
         } else {
             // The page rows on screen above a long list's rows, those rows,
             // and the page colour past the ends; every pixel is written

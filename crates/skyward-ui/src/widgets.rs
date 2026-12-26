@@ -2689,6 +2689,58 @@ pub fn wordmark(t: &Theme, f: &Fonts, text: &str, cap_top: f32, px: f32) -> Spri
     })
 }
 
+/// The About page's logo: the artist's Blue Archive wordmark, 490x187 in
+/// straight-alpha RGBA, replacing the drawn Skyward wordmark.
+const LOGO: &[u8] = include_bytes!("../assets/bluearchive.rgba");
+pub const LOGO_W: u32 = 490;
+pub const LOGO_H: u32 = 187;
+/// How much larger than the source image the wordmark is drawn.
+const LOGO_SCALE: f32 = 1.85;
+
+/// The logo, scaled up with premultiplied bilinear sampling so the edges of
+/// its transparent cut-out stay clean.
+pub fn logo() -> Canvas {
+    let w = (LOGO_W as f32 * LOGO_SCALE).round() as u32;
+    let h = (LOGO_H as f32 * LOGO_SCALE).round() as u32;
+    let mut c = Canvas::new(w, h);
+    let sw = LOGO_W as i32;
+    let sh = LOGO_H as i32;
+    let sample = |x: i32, y: i32| -> [f32; 4] {
+        let x = x.clamp(0, sw - 1) as usize;
+        let y = y.clamp(0, sh - 1) as usize;
+        let i = (y * sw as usize + x) * 4;
+        let a = LOGO[i + 3] as f32 / 255.0;
+        [LOGO[i] as f32 * a, LOGO[i + 1] as f32 * a, LOGO[i + 2] as f32 * a, a]
+    };
+    for y in 0..h {
+        let fy = (y as f32 + 0.5) / LOGO_SCALE - 0.5;
+        let y0 = fy.floor() as i32;
+        let ty = fy - y0 as f32;
+        for x in 0..w {
+            let fx = (x as f32 + 0.5) / LOGO_SCALE - 0.5;
+            let x0 = fx.floor() as i32;
+            let tx = fx - x0 as f32;
+            let p00 = sample(x0, y0);
+            let p10 = sample(x0 + 1, y0);
+            let p01 = sample(x0, y0 + 1);
+            let p11 = sample(x0 + 1, y0 + 1);
+            let mut o = [0f32; 4];
+            for k in 0..4 {
+                o[k] = (p00[k] * (1.0 - tx) + p10[k] * tx) * (1.0 - ty)
+                    + (p01[k] * (1.0 - tx) + p11[k] * tx) * ty;
+            }
+            let a = o[3];
+            let i = (y as usize * w as usize + x as usize) * 4;
+            let (r, g, b) = if a > 0.0001 { (o[0] / a, o[1] / a, o[2] / a) } else { (0.0, 0.0, 0.0) };
+            c.data[i] = r.round().clamp(0.0, 255.0) as u8;
+            c.data[i + 1] = g.round().clamp(0.0, 255.0) as u8;
+            c.data[i + 2] = b.round().clamp(0.0, 255.0) as u8;
+            c.data[i + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    c
+}
+
 /// The version line centred under the About wordmark.
 pub fn version_line(t: &Theme, f: &Fonts, text: &str) -> Sprite {
     hero_line(t, f, text, 0.0)
