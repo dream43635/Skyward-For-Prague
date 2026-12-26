@@ -25,7 +25,7 @@ backlight = "/sys/class/leds/lcd-backlight"
 keep_panel_active = true
 
 [modules]
-load = ["p73", "xiaomi_touch_prague", "goodix_core_prague", "mcupm_v3", "mtk_peak_power_budget", "flashlight", "leds-mt6379", "leds-mt6379pmic"]
+load = ["p73", "xiaomi_touch_prague", "goodix_core_prague", "mcupm_v3", "mtk_peak_power_budget", "flashlight", "leds-mt6379", "leds-mt6379pmic", "aw8693x_vibrator"]
 sources = ["vendor_boot", "system_dlkm", "vendor_dlkm"]
 
 # prague's touch panel is a Goodix one behind Xiaomi's touch layer. Its input
@@ -34,6 +34,13 @@ sources = ["vendor_boot", "system_dlkm", "vendor_dlkm"]
 [touch]
 writes = [{ path = "/sys/class/touch/touch_dev/enable_touch_raw", value = "0" }]
 
+# The K90 Max's LRA is driven by the Awinic AW8693X (haptic_hv). Its input
+# device "aw-haptic-hv" takes periodic custom samples; f0 holds the measured
+# resonant frequency in tenths of a hertz (171.1 Hz here).
+[haptics]
+click = 5
+resonance = "/sys/class/leds/aw_vibrator/f0"
+strength = { lightest = 0.25, strongest = 0.75 }
 
 # MT6993 WLAN (MT6653): conninfra / NVRAM / calibration beyond loading the
 # modules; prague-wlan.sh does that on every enable, the same bring-up the
