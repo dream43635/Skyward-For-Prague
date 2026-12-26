@@ -1,0 +1,11 @@
+# prague's OTG: the watcher swaps the USB port between host mode (a drive)
+# and the gadget (a PC). mtu3.ko must already be patched (patch_mtu3) so the
+# controller starts host mode without a separate offload provider.
+service skyward-otg /system/bin/sh /skyward/prague-otg.sh
+    user root
+    group root
+    seclabel u:r:recovery:s0
+    disabled
+
+on boot
+    start skyward-otg

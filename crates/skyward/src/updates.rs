@@ -154,7 +154,11 @@ impl Worker {
                     let a = http::agent(servers.clone(), through.as_ref());
                     *using.lock().expect("the agent is not held by a thread that panicked") = Some(a.clone());
                     let url = github::latest(if repository.is_empty() { github::REPOSITORY } else { &repository });
-                    let answer = github::ask(&a, &repository, &codename, skyward_info::VERSION).map_err(|e| unanswered(&e, &url, &probe, &servers));
+                    // This port tags its own releases with its own version
+                    // (v0.1, v0.2 ...), not upstream's 0.6.1: compare against
+                    // the port version when the device names its own repository.
+                    let running = if repository.is_empty() { skyward_info::VERSION } else { skyward_info::PORT_VERSION.trim_start_matches('v') };
+                    let answer = github::ask(&a, &repository, &codename, running).map_err(|e| unanswered(&e, &url, &probe, &servers));
                     tell(Event::SkywardChecked(answer));
                 }
                 // GitHub's API hands the zip out at a short-lived address

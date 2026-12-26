@@ -20,8 +20,9 @@ Skyward 是用 Rust 从零编写的 recovery：解密 data、安装与 OTA 更�
 | 触摸（Goodix） | 可用 |
 | data 解密（锁屏密码） | 可用 |
 | MTP / adb | 可用 |
-| OTG 主机模式 + U 盘（FAT32 / exFAT） | 可用（需手动运行 `scripts/otg_watch.sh`，见下） |
-| WLAN | 未适配 |
+| OTG 主机模式 + U 盘（FAT32 / exFAT） | 可用（`devices/prague.d/prague-otg.sh` 开机自启，插上 OTG 自动切 host） |
+| WLAN | 可用（`devices/prague.d/prague-wlan.sh` 开机自启，自动连上保存过的网络） |
+| 自动更新（连上 Wi-Fi 后从本仓库 GitHub Release 下载并刷入） | 可用（v0.1 起，见「自动更新」） |
 | 振动 | 未适配 |
 | U 盘 NTFS | 不支持（内核未编译 NTFS） |
 
@@ -39,15 +40,37 @@ Skyward 是用 Rust 从零编写的 recovery：解密 data、安装与 OTA 更�
 | `crates/skyward-bootimg/src/ramdisk.rs` | 给 unix-only 的导入/函数加 `#[cfg(unix)]`，让 host 版 `skyward-pack` 能在 Windows 上编（Android 侧行为不变）。 |
 | `crates/skyward-programs/Cargo.toml`、`src/lib.rs` | 把 `skyward-omapi` 与 `secure` / `naming` 模块限制到 Android 目标，同上为了 host 端打包器可编译。 |
 | `devices/prague.toml` 的 `[modules].load` 与 `[touch].writes` | 触摸：`xiaomi_touch_prague`、`goodix_core_prague`（会自动带出 scp 等依赖）；`/sys/class/touch/touch_dev/enable_touch_raw = 0`。 |
+| `devices/prague.d/prague-wlan.sh`、`skyward-prague-wlan.rc` | 新增。照 dali 0.6.1 的 WLAN 脚本适配 MT6653（`wlan_drv_gen4m_6993_6653`），开机拉起 conninfra / WLAN / 校准和 wpa_supplicant。 |
+| `devices/prague.d/prague-otg.sh`、`skyward-prague-otg.rc` | 新增。OTG watcher 开机自启（usb_role `16751000.usb0`），插上 OTG 转接头自动切 host。 |
+| `crates/skyward-info/src/lib.rs` | 新增 `PORT_VERSION = "v0.1"`：本移植版在 UI 里显示的版本（关于本机、设备信息、设置），也是自动更新比较用的版本；上游 `VERSION`（0.6.1）保留给 MTP / 诊断。 |
+| `devices/prague.toml` 的 `skyward_repository` | 指向本仓库 `dream43635/skyward-prague`；「Skyward 更新」页和自动更新都问它要最新 Release。 |
+| `crates/skyward/src/ui.rs`、`updates.rs` | 自动更新：连上 Wi-Fi 后查本仓库最新 Release，比 `PORT_VERSION` 新且有本机包时自动下载、校验、写入 recovery 分区（每次启动试一次）。更新比较用移植版版本号。 |
 
-`scripts/otg_watch.sh` 是调试 OTG 时用的 watcher（照 dali 的 `dali-otg.sh` 改写：usb_role 改成 prague 的 `16751000.usb0`，不需要单独的 offload provider 模块）。**它目前没有集成进镜像自动启动**，需要 adb 推到 `/tmp` 手动跑：
+### OTG / WLAN 自启
 
-```sh
-adb push scripts/otg_watch.sh /tmp/otg_watch.sh
-adb shell 'chmod 755 /tmp/otg_watch.sh; nohup sh /tmp/otg_watch.sh >/dev/null 2>&1 </dev/null &'
-```
+`devices/prague.d/` 里的 `prague-otg.sh`、`prague-wlan.sh` 和两个 `.rc` 由 `skyward-pack` 打包进镜像，开机由 init 自动启动：OTG watcher 在后台等 OTG 接入并切 host（日志在 `/dev/kmsg`，`skyward-otg:` 前缀）；WLAN 脚本拉起 MT6653 的 conninfra / 校准和 wpa_supplicant，Skyward 会自己连上保存过的网络。`scripts/otg_watch.sh` 是早期手动调试版，保留作参考。
 
-之后拔掉电脑线、插上 OTG 转接头 + U 盘，等几秒。日志在 `/dev/kmsg`（`skyward-otg:` 前缀）和 `/tmp/otg_watch.log`。
+## 自动更新（v0.1 起）
+
+`devices/prague.toml` 顶部的 `skyward_repository = "dream43635/skyward-prague"` 是本仓库。每次开机后 Wi-Fi 一连上（拿到地址），Skyward 会自动：
+
+1. 问 GitHub `releases/latest` 要最新 Release；
+2. 拿 tag（`v0.1`、`v0.2`…）与镜像里的 `skyward_info::PORT_VERSION` 对比；
+3. 若有更新版本，在该 Release 的附件里找文件名以 `skyward-<tag>-prague-` 开头、`.zip` 结尾的包；
+4. 下载（SHA-256 用 GitHub 给出的 digest 校验，失败会重试/等网络），确认 zip 里只有一个 `.img`、镜像是 Skyward 且 codename 是 `prague`；
+5. 写入当前启动槽和另一个装着 Skyward 的槽的 `vendor_boot` 分区并回读校验（电量太低会拒绝写入，不会写坏）；
+6. 成功后设置页的「Skyward 更新」会显示已更新，进去点「重启到 Recovery」即可用上新版本。
+
+每次启动只自动尝试一次；失败不会反复刷。手动检查/更新按钮仍在「设置 → Skyward 更新」。
+
+### 发布一个新版本（Release 约定）
+
+1. 把 `crates/skyward-info/src/lib.rs` 里的 `PORT_VERSION` 改成新版本，例如 `"v0.2"`，重新构建镜像；
+2. 用 `scripts/make-release.sh <img 路径> <版本号>` 生成 `skyward-<版本号>-prague-<stock>.zip`（zip 里只放一个同名 `.img`）；
+3. 在本仓库 GitHub 建 Release：**Tag 必须写成 `v0.2` 这种带 `v` 的 semver**（不要用 `recovery` 之类的名字），把 zip 作为附件上传，发布（不要勾 prerelease）；
+4. 手机上开着 Skyward recovery 并连上 Wi-Fi，下次开机（或在更新页手动检查）就会自动更新。
+
+> 注意：`/releases/latest` 取的是最近发布的正式 Release（不算 draft / prerelease）。如果旧 Release 的 tag 不是 `v` 开头的 semver（比如 `recovery`），只要新建了一个更新的 `vX.Y` Release 就不会再被取到。
 
 ## 构建
 
@@ -105,7 +128,8 @@ fastboot reboot recovery
 | 路径 | 说明 |
 | --- | --- |
 | `crates/` | Skyward 全部源码（recovery 本体、UI、打包器、解密、MTP、网络等），结构与上游一致 |
-| `devices/prague.toml` | K90 Max 设备配置 |
+| `devices/prague.toml` | K90 Max 设备配置（含 `skyward_repository`） |
+| `devices/prague.d/` | 开机自启脚本与 init rc：`prague-otg.sh`、`prague-wlan.sh` 及对应 `.rc` |
 | `devices/dali.toml`、`devices/dali.d/`、`devices/dali-wlan.sh` | dali 移植保留的原文件 |
 | `crates/skyward-pack/src/bin/patch_mtu3.rs` | 原厂 vendor_boot 的 mtu3.ko OTG 补丁工具 |
 | `scripts/otg_watch.sh` | OTG host 模式 watcher（实验/手动） |

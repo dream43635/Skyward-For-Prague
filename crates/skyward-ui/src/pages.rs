@@ -19,7 +19,7 @@ use crate::texts;
 use crate::theme::Theme;
 use crate::icons::{self, Icon};
 use crate::widgets::{self, Caption, Detail, DockButton, Fact, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail};
-use skyward_info::{DeviceInfo, VERSION};
+use skyward_info::{DeviceInfo, PORT_VERSION, VERSION};
 use skyward_install::{Outcome, Place as FlashPlace, Reflash, Refusal, Stage};
 use skyward_net::download::Progress;
 use skyward_net::saved::Saved;
@@ -408,7 +408,7 @@ pub fn settings(cx: &Ctx) -> Frame {
     out.extend(hits(&remember.rows, &[Action::Toggle(Switch::RememberData)]));
     y = widgets::footnote(&mut c, t, f, remember.bottom, l.pick(texts::settings::REMEMBER_DATA_NOTE));
     y = widgets::section(&mut c, t, f, y, l.pick(texts::settings::ABOUT));
-    let mut rows = vec![Row::new(l.pick(texts::page::ABOUT)).trail(Trail::Value(VERSION))];
+    let mut rows = vec![Row::new(l.pick(texts::page::ABOUT)).trail(Trail::Value(PORT_VERSION))];
     let mut opens = vec![Action::Open(Screen::About)];
     if s.offers(Screen::SkywardUpdate) {
         let row = Row::new(l.pick(texts::page::SKYWARD_UPDATE));
@@ -527,7 +527,7 @@ pub fn about(cx: &Ctx) -> Frame {
     let canvas = fit(c, t, bottom);
     let art = HeroArt {
         wordmark: widgets::wordmark(t, f, "Skyward", m.dp(233.7), m.dp(37.8)),
-        version: widgets::version_line(t, f, VERSION),
+        version: widgets::version_line(t, f, PORT_VERSION),
         author: widgets::author_line(t, f, AUTHOR),
         rebuilder: widgets::rebuilder_line(t, f, "K90 Max 适配：Micro_Luobo"),
         runs: canvas.runs(),
@@ -630,7 +630,7 @@ pub fn specs(cx: &Ctx) -> Frame {
     if let Some(r) = &i.android {
         y = widgets::info_card(&mut c, t, f, y + gap, &[(l.pick(texts::specs::ANDROID_VERSION), fmt::android(l, r, i.security_patch.as_ref()))]);
     }
-    let mut versions = vec![(l.pick(texts::specs::RECOVERY_VERSION), format!("Skyward {VERSION}"))];
+    let mut versions = vec![(l.pick(texts::specs::RECOVERY_VERSION), format!("Skyward {PORT_VERSION}"))];
     if let Some(kernel) = &i.kernel {
         versions.push((l.pick(texts::specs::KERNEL_VERSION), kernel.clone()));
     }

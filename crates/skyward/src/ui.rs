@@ -38,8 +38,8 @@ use skyward_sys::uevent;
 use skyward_systems::Who;
 use skyward_ui::app::{
     App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
-    FileRow, FileTask, FolderRefused, FsAction, FsRow, Have, Held, ItemEnd, ItemState, JobEnd, Keep, Keys, LeftOut, LeftOutWhy, Log, LogSources,
-    Missing, MountFailure, NotUnlocked, Part, PartKind, PartStop, Place, RenameRefused, Screen, Shot, SkywardEnd, SkywardStage, Target,
+    FileRow, FileTask, FolderRefused, FsAction, FsRow, Have, Held, Install, ItemEnd, ItemState, JobEnd, Keep, Keys, LeftOut, LeftOutWhy, Log, LogSources,
+    Missing, MountFailure, NotUnlocked, Part, PartKind, PartStop, Place, RenameRefused, Screen, Shot, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Target,
     Touch, UsbDrive, UsbLink, Wipe, DATA_OPENING, DATA_PARTITION, DOWNLOADS, INSTALL_UNFINISHED, USB_DRIVE,
 };
 use skyward_ui::fmt::TimeZone;
@@ -1307,6 +1307,19 @@ pub fn run(cfg: &DeviceConfig, programs: &[Service], font: &Path, mono: &Path, k
     }
 }
 
+/// How this port's own automatic update stands: once a network is joined
+/// after starting, it asks the repository named in the device config
+/// (`skyward_repository`) for its newest release and, where that is newer,
+/// downloads the build and writes it into the recovery partitions without a
+/// tap. Tried once per start; the page's own buttons remain for manual use.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AutoSkyward {
+    Idle,
+    Asking,
+    Updating,
+    Done,
+}
+
 /// The pages, and all the loop that runs them holds from one turn to the
 /// next: the panel and what is drawn on it, what the phone tells of
 /// itself, the request from misc, and the work under way, each on a thread
@@ -1436,6 +1449,8 @@ struct Pages<'a> {
     /// Asking GitHub for Skyward's newest release, and updating to it.
     skyward_checker: Option<updates::Worker>,
     skyward_updater: Option<updates::Worker>,
+    /// The port's automatic update, once a network has been joined.
+    auto_skyward: AutoSkyward,
     /// The terminal page's shell, from when the page first asks for one.
     shell: Option<pty::Shell>,
     /// The USB drive plugged in, looked for each second.
@@ -1719,6 +1734,7 @@ impl<'a> Pages<'a> {
             downloader: None,
             skyward_checker: None,
             skyward_updater: None,
+            auto_skyward: AutoSkyward::Idle,
             shell: None,
             plugged: None,
             seen: None,
@@ -1951,6 +1967,7 @@ impl<'a> Pages<'a> {
         self.keep_settings(now)?;
         self.updates_told(now)?;
         self.skyward_told(now)?;
+        self.auto_skyward_check(now)?;
         self.decrypt_told(now)?;
         self.shell_told()?;
         self.take_in(drive_told, now)?;
@@ -2737,6 +2754,21 @@ impl Pages<'_> {
         if asked {
             self.skyward_checker = None;
         }
+        if asked && self.auto_skyward == AutoSkyward::Asking {
+            let build = self.app.state.skyward_newest().filter(|n| n.newer).and_then(|n| n.build.clone());
+            match build {
+                Some(build) if matches!(self.app.state.install, Install::Idle | Install::Finished { .. }) && !self.app.state.updating_skyward() => {
+                    skyward_sys::kmsg(&format!("auto update: downloading {}", build.name))?;
+                    self.app.state.skyward_job = Some(SkywardJob { stage: None, rate: 0, waiting: false, outcome: None, stopping: false });
+                    self.auto_skyward = AutoSkyward::Updating;
+                    self.carry_out(vec![Effect::UpdateSkyward(build)], now)?;
+                }
+                _ => {
+                    skyward_sys::kmsg("auto update: no newer build to install")?;
+                    self.auto_skyward = AutoSkyward::Done;
+                }
+            }
+        }
         let told = self.skyward_updater.as_ref().map(updates::Worker::events).unwrap_or_default();
         let mut updated = false;
         for ev in told {
@@ -2764,7 +2796,35 @@ impl Pages<'_> {
         if updated {
             self.skyward_updater = None;
         }
+        if updated && self.auto_skyward == AutoSkyward::Updating {
+            self.auto_skyward = AutoSkyward::Done;
+            skyward_sys::kmsg("auto update: the update has ended")?;
+        }
         Ok(())
+    }
+
+    /// The port's own automatic update: once a network is joined after
+    /// starting, ask the repository the device config names for its newest
+    /// release; `skyward_told` takes the answer on and starts the update when
+    /// something newer with a build for this phone is there. It needs nothing
+    /// running that would write the recovery partitions (an install), and
+    /// does nothing yet while a network is not joined.
+    fn auto_skyward_check(&mut self, now: u64) -> Result<()> {
+        if self.cfg.skyward_repository.as_deref().is_none_or(|r| r.is_empty()) || self.auto_skyward != AutoSkyward::Idle {
+            return Ok(());
+        }
+        if !self.app.state.online()
+            || self.skyward_checker.is_some()
+            || self.skyward_updater.is_some()
+            || !matches!(self.app.state.install, Install::Idle | Install::Finished { .. })
+            || self.app.state.skyward_check != SkywardCheck::Idle
+        {
+            return Ok(());
+        }
+        skyward_sys::kmsg("auto update: a network is joined; asking GitHub for the newest release")?;
+        self.app.state.skyward_check = SkywardCheck::Asking;
+        self.auto_skyward = AutoSkyward::Asking;
+        self.carry_out(vec![Effect::CheckSkyward], now)
     }
 
     /// How opening the data partition, or a user's own files in it, ended.

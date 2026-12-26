@@ -2,6 +2,11 @@
 # First-cut port from the validated dali (K80 Ultra) Skyward 0.6.1 config.
 # Display geometry / density from stock OS4.0.6.0 vendor_boot (ro.sf.lcd_density=480).
 
+# This port's own GitHub repository: Skyward's update page and the automatic
+# update after a network is joined ask it for the newest release, whose asset
+# must be named skyward-v<PORT_VERSION>-prague-*.zip and hold the img alone.
+skyward_repository = "dream43635/skyward-prague"
+
 [device]
 codename = "prague"
 brand = "Redmi"
@@ -29,6 +34,21 @@ sources = ["vendor_boot", "system_dlkm", "vendor_dlkm"]
 [touch]
 writes = [{ path = "/sys/class/touch/touch_dev/enable_touch_raw", value = "0" }]
 
+
+# MT6993 WLAN (MT6653): conninfra / NVRAM / calibration beyond loading the
+# modules; prague-wlan.sh does that on every enable, the same bring-up the
+# working dali (K80 Ultra) port uses adapted to this chip's driver.
+[wlan]
+modules = ["rfkill", "bluetooth", "connadp", "connfem", "conninfra", "wmt_chrdev_wifi_connac3", "wlan_drv_gen4m_6993_6653", "btmtk_uart_unify"]
+power = "/skyward/prague-wlan.sh"
+interface = "wlan0"
+supplicant = "/vendor/bin/hw/wpa_supplicant"
+libraries = ["/system/lib64", "/vendor/lib64", "/vendor/lib64/hw", "/odm/lib64", "/mnt/system/system/lib64"]
+service = "android.hardware.wifi.supplicant.ISupplicant/default"
+probe = "http://connect.rom.miui.com/generate_204"
+
+# prague.d/ (beside this config) is packed by skyward-pack: *.rc goes to
+# system/etc/init, the rest to /skyward as executables.
 [update]
 server = "https://update.miui.com/updates/miotaV3.php"
 partition = "vendor_boot"
