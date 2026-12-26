@@ -19,7 +19,7 @@ use crate::texts;
 use crate::theme::Theme;
 use crate::icons::{self, Icon};
 use crate::widgets::{self, Caption, Detail, DockButton, Fact, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail};
-use skyward_info::{DeviceInfo, PORT_VERSION, VERSION};
+use skyward_info::{DeviceInfo, PORT_VERSION};
 use skyward_install::{Outcome, Place as FlashPlace, Reflash, Refusal, Stage};
 use skyward_net::download::Progress;
 use skyward_net::saved::Saved;
@@ -2785,7 +2785,7 @@ pub fn skyward_update(cx: &Ctx) -> Frame {
     let top = t.m.content_top;
     let mut out = Vec::new();
     let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::common::THIS_PHONE));
-    let y = widgets::info_card(&mut c, t, f, y, &[(l.pick(texts::update::CURRENT_VERSION), VERSION.to_string())]);
+    let y = widgets::info_card(&mut c, t, f, y, &[(l.pick(texts::update::CURRENT_VERSION), PORT_VERSION.to_string())]);
     let y = widgets::section(&mut c, t, f, y, l.pick(texts::update::ONLINE));
     let y = skyward_online(&mut c, cx, y, &mut out);
     let points = [l.pick(texts::skyward_update::FROM_GITHUB), l.pick(texts::skyward_update::BOTH_SLOTS), l.pick(texts::skyward_update::REBOOT_TO_USE)];
