@@ -1508,6 +1508,12 @@ impl<'a> Pages<'a> {
         // The startup screen: the K20 Pro Skyward splash, shown while the
         // rest of recovery comes up.
         if let Some(splash) = skyward_ui::splash::startup(w, h) {
+            // The page's own backlight is only raised once the first page is
+            // on screen, and the pages start dim; light the panel for the
+            // splash so it is not shown in the dark.
+            if let Ok(mut light) = Backlight::open(cfg.display.backlight.as_deref()) {
+                light.show(Some(1.0))?;
+            }
             surface.present(&splash)?;
             std::thread::sleep(std::time::Duration::from_millis(1800));
         }
