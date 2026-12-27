@@ -4,7 +4,7 @@
 use crate::dhcp::Lease;
 use crate::reach::Reach;
 use crate::supplicant::{Bss, Event, Security};
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 /// The WLAN, as the pages show it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -92,6 +92,10 @@ pub struct Link {
     pub mask: Ipv4Addr,
     pub router: Option<Ipv4Addr>,
     pub dns: Vec<Ipv4Addr>,
+    /// The global IPv6 addresses the router's advertisements gave (SLAAC).
+    pub ipv6: Vec<Ipv6Addr>,
+    /// The IPv6 default router, where one advertised.
+    pub router6: Option<Ipv6Addr>,
     /// In dBm, and the channel's frequency in MHz.
     pub signal: i32,
     pub frequency: u32,
@@ -112,6 +116,8 @@ impl Link {
             mask: lease.mask,
             router: lease.router,
             dns: lease.dns.clone(),
+            ipv6: Vec::new(),
+            router6: None,
             signal: 0,
             frequency: 0,
             speed: None,

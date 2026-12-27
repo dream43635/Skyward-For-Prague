@@ -370,6 +370,8 @@ pub(super) fn connected(name: &str) -> Wlan {
             mask: Ipv4Addr::new(255, 255, 255, 0),
             router: Some(Ipv4Addr::new(192, 168, 1, 1)),
             dns: vec![Ipv4Addr::new(192, 168, 1, 1)],
+            ipv6: Vec::new(),
+            router6: None,
             signal: -40,
             frequency: 5805,
             speed: Some(866),

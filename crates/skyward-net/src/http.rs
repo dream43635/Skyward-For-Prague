@@ -2,7 +2,7 @@
 //! gave.
 
 use crate::dns;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use ureq::config::Config;
@@ -10,8 +10,16 @@ use ureq::http::Uri;
 use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 
+/// The DNS servers the network last gave: the IPv4 ones from DHCP and the
+/// IPv6 ones from the router's RDNSS.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Resolvers {
+    pub v4: Vec<Ipv4Addr>,
+    pub v6: Vec<Ipv6Addr>,
+}
+
 /// The DNS servers to ask, as the network last gave them.
-pub type Servers = Arc<Mutex<Vec<Ipv4Addr>>>;
+pub type Servers = Arc<Mutex<Resolvers>>;
 
 /// How long reaching a server may take.
 const CONNECT: Duration = Duration::from_secs(15);
@@ -28,11 +36,11 @@ impl Resolver for Lookup {
         let host = uri.host().ok_or_else(|| ureq::Error::BadUri(format!("{uri} names no host")))?;
         let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("http") { 80 } else { 443 });
         let servers = self.0.lock().expect("the DNS servers are not held by a thread that panicked").clone();
-        let found = dns::lookup(host, &servers).map_err(|e| ureq::Error::Io(std::io::Error::other(format!("{e:#}"))))?;
+        let found = dns::lookup_addr(host, &servers.v4, &servers.v6).map_err(|e| ureq::Error::Io(std::io::Error::other(format!("{e:#}"))))?;
         let mut out = self.empty();
         // As many as it holds; the rest are not tried.
         for address in found {
-            if out.try_push(SocketAddr::new(IpAddr::V4(address), port)).is_err() {
+            if out.try_push(SocketAddr::new(address, port)).is_err() {
                 break;
             }
         }

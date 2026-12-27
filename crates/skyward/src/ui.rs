@@ -29,7 +29,7 @@ use skyward_sys::Power;
 use skyward_files::Ownership;
 use skyward_block::usb::{self, Drive};
 use skyward_net::download::{self, Failure};
-use skyward_net::http::Servers;
+use skyward_net::http::{Resolvers, Servers};
 use skyward_net::release::{Installed, Release, Unanswered};
 use skyward_net::saved::SavedNetworks;
 use skyward_net::wlan::{Power as WlanPower, Stage as Joining, Wlan};
@@ -1742,7 +1742,7 @@ impl<'a> Pages<'a> {
             systems_worker,
             switch_asked: false,
             switched: false,
-            servers: Arc::new(Mutex::new(Vec::new())),
+            servers: Arc::new(Mutex::new(Resolvers::default())),
             wlan: None,
             named: Vec::new(),
             scanned_at: Instant::now(),

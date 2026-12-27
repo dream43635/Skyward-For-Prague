@@ -4,9 +4,10 @@
 //! its stead, most often sending on to its login page.
 
 use crate::dns;
+use crate::http::Resolvers;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use std::io::{ErrorKind, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 use ureq::http::Uri;
 
@@ -41,7 +42,7 @@ impl std::fmt::Display for Reach {
 }
 
 /// Ask `page`, a plain HTTP address, looking its host up in `servers`.
-pub fn probe(page: &str, servers: &[Ipv4Addr]) -> Reach {
+pub fn probe(page: &str, servers: &Resolvers) -> Reach {
     match answer(page, servers) {
         Ok((code, location)) => judge(page, code, location),
         Err(e) => Reach::Offline(format!("{e:#}")),
@@ -60,7 +61,7 @@ fn judge(page: &str, code: u16, location: Option<String>) -> Reach {
 }
 
 /// What `page` answers: its status, and where it sends on to.
-fn answer(page: &str, servers: &[Ipv4Addr]) -> Result<(u16, Option<String>)> {
+fn answer(page: &str, servers: &Resolvers) -> Result<(u16, Option<String>)> {
     let uri: Uri = page.parse().with_context(|| format!("{page} is not an address"))?;
     let (host, authority) = match (uri.host(), uri.authority()) {
         (Some(host), Some(authority)) => (host, authority.as_str()),
@@ -69,8 +70,8 @@ fn answer(page: &str, servers: &[Ipv4Addr]) -> Result<(u16, Option<String>)> {
     let port = uri.port_u16().unwrap_or(80);
     let path = uri.path_and_query().map_or("/", |p| p.as_str());
     let mut tried = Vec::new();
-    for address in dns::lookup(host, servers)? {
-        let at = SocketAddr::new(IpAddr::V4(address), port);
+    for address in dns::lookup_addr(host, &servers.v4, &servers.v6)? {
+        let at = SocketAddr::new(address, port);
         match TcpStream::connect_timeout(&at, WAIT) {
             Ok(stream) => return ask(stream, authority, path).with_context(|| format!("ask {page} at {at}")),
             Err(e) => tried.push(format!("{at}: {e}")),
@@ -141,13 +142,13 @@ mod tests {
     #[test]
     fn the_page_itself_answers_204() {
         let page = gateway("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n");
-        assert_eq!(probe(&page, &[]), Reach::Online);
+        assert_eq!(probe(&page, &Resolvers::default()), Reach::Online);
     }
 
     #[test]
     fn a_network_that_wants_a_login_sends_on_to_its_page() {
         let page = gateway("HTTP/1.1 302 Moved Temporarily\r\nCache-Control: no-cache\r\nLocation: http://192.168.64.254:2060/redirect/?pip=192.168.72.76\r\n\r\n");
-        let login = probe(&page, &[]);
+        let login = probe(&page, &Resolvers::default());
         assert_eq!(login, Reach::Login(Some("http://192.168.64.254:2060/redirect/?pip=192.168.72.76".into())), "the head is read as it ends, the rest not waited for");
     }
 
@@ -161,8 +162,8 @@ mod tests {
     #[test]
     fn nothing_listening_reaches_nothing() {
         let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port();
-        let Reach::Offline(why) = probe(&format!("http://127.0.0.1:{port}/generate_204"), &[]) else { panic!("a closed port reaches nothing") };
+        let Reach::Offline(why) = probe(&format!("http://127.0.0.1:{port}/generate_204"), &Resolvers::default()) else { panic!("a closed port reaches nothing") };
         assert!(why.contains("could not reach 127.0.0.1"), "{why}");
-        assert!(matches!(probe("http://connect.rom.miui.com/generate_204", &[]), Reach::Offline(_)), "a name without a DNS server to ask");
+        assert!(matches!(probe("http://connect.rom.miui.com/generate_204", &Resolvers::default()), Reach::Offline(_)), "a name without a DNS server to ask");
     }
 }

@@ -4,11 +4,12 @@
 //! network that reaches the internet tells it the time.
 
 use crate::dns;
+use crate::http::Resolvers;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use sntpc::{NtpContext, NtpTimestampGenerator, NtpUdpSocket};
 use std::cell::RefCell;
 use std::io::ErrorKind;
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The servers asked, one after another until one gives the time. Alibaba's
@@ -106,7 +107,7 @@ impl Sought {
 
 /// The time, asked of [`SERVERS`] in turn, their names looked up in the
 /// DNS servers `dns`.
-pub fn query(dns: &[Ipv4Addr]) -> Result<Time> {
+pub fn query(dns: &Resolvers) -> Result<Time> {
     let servers = SERVERS.map(|host| (host, PORT));
     ask_each(&servers, dns, WAIT, system_clock)
 }
@@ -119,10 +120,10 @@ fn system_clock() -> Duration {
 /// Ask each of `servers`, a name and a port, until one gives the time,
 /// each address getting `wait` to answer; where none does, why each did
 /// not. `clock` reads the phone's own clock.
-fn ask_each(servers: &[(&str, u16)], dns: &[Ipv4Addr], wait: Duration, clock: fn() -> Duration) -> Result<Time> {
+fn ask_each(servers: &[(&str, u16)], dns: &Resolvers, wait: Duration, clock: fn() -> Duration) -> Result<Time> {
     let mut tried = Vec::new();
     for &(host, port) in servers {
-        let addresses = match dns::lookup(host, dns) {
+        let addresses = match dns::lookup_addr(host, &dns.v4, &dns.v6) {
             Ok(addresses) => addresses,
             Err(e) => {
                 tried.push(format!("{host}: {e:#}"));
@@ -130,7 +131,7 @@ fn ask_each(servers: &[(&str, u16)], dns: &[Ipv4Addr], wait: Duration, clock: fn
             }
         };
         for address in addresses.into_iter().take(ADDRESSES) {
-            match ask(SocketAddrV4::new(address, port), wait, clock) {
+            match ask(SocketAddr::new(address, port), wait, clock) {
                 Ok((unix, heard, stratum)) => return Ok(Time { unix, heard, server: format!("{host} at {address}"), stratum }),
                 Err(e) => tried.push(format!("{host} at {address}: {e:#}")),
             }
@@ -200,12 +201,13 @@ impl NtpUdpSocket for Socket {
 /// question sent, whose own clock is set and no more than 15 servers from
 /// a reference clock; the time it gives is the server's as it sent its
 /// answer, and half of what the way there and back took.
-fn ask(at: SocketAddrV4, wait: Duration, clock: fn() -> Duration) -> Result<(Duration, Instant, u8)> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).context("make an SNTP socket")?;
+fn ask(at: SocketAddr, wait: Duration, clock: fn() -> Duration) -> Result<(Duration, Instant, u8)> {
+    let any = if at.is_ipv6() { SocketAddr::new(Ipv6Addr::UNSPECIFIED.into(), 0) } else { SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0) };
+    let socket = UdpSocket::bind(any).context("make an SNTP socket")?;
     socket.connect(at).with_context(|| format!("send to {at}"))?;
     socket.set_read_timeout(Some(wait)).context("time the SNTP socket")?;
     socket.set_write_timeout(Some(wait)).context("time the SNTP socket")?;
-    let socket = Socket { socket, server: SocketAddr::V4(at), failed: RefCell::new(None) };
+    let socket = Socket { socket, server: at, failed: RefCell::new(None) };
     let context = NtpContext::new(Stamp { clock, read: Duration::ZERO });
     let answer = match sntpc::sync::get_time(socket.server, &socket, context) {
         Ok(answer) => answer,
@@ -305,7 +307,7 @@ mod tests {
     }
 
     fn ask_at(port: u16) -> Result<(Duration, Instant, u8)> {
-        ask(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port), SHORT, system_clock)
+        ask(SocketAddr::from((Ipv4Addr::LOCALHOST, port)), SHORT, system_clock)
     }
 
     fn why(port: u16) -> String {
@@ -323,12 +325,12 @@ mod tests {
     #[test]
     fn a_clock_days_after_1970_is_told_the_real_time() {
         let port = serving(|asked| served(asked, SERVED));
-        let (unix, _, _) = ask(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port), SHORT, unset_clock).unwrap();
+        let (unix, _, _) = ask(SocketAddr::from((Ipv4Addr::LOCALHOST, port)), SHORT, unset_clock).unwrap();
         assert!(unix >= SERVED && unix < SERVED + SHORT, "{unix:?}");
         // The seconds sent start over in 2036.
         let later = Duration::from_secs(2_208_988_800);
         let port = serving(move |asked| served(asked, later));
-        let (unix, _, _) = ask(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port), SHORT, unset_clock).unwrap();
+        let (unix, _, _) = ask(SocketAddr::from((Ipv4Addr::LOCALHOST, port)), SHORT, unset_clock).unwrap();
         assert!(unix >= later && unix < later + SHORT, "{unix:?}");
     }
 
@@ -421,7 +423,7 @@ mod tests {
         let right = serving(|asked| served(asked, SERVED));
         let unasked = serving(|asked| served(asked, SERVED + Duration::from_secs(86_400)));
         let servers = [("127.0.0.1", unanswering), ("no.server.example", PORT), ("127.0.0.1", wrong), ("127.0.0.1", right), ("127.0.0.1", unasked)];
-        let time = ask_each(&servers, &[], SHORT, system_clock).unwrap();
+        let time = ask_each(&servers, &Resolvers::default(), SHORT, system_clock).unwrap();
         assert_eq!((time.server.as_str(), time.stratum), ("127.0.0.1 at 127.0.0.1", 2));
         let now = time.now();
         assert!(now >= SERVED && now < SERVED + Duration::from_secs(60), "the third server's time, not the fourth's: {now:?}");
@@ -438,7 +440,7 @@ mod tests {
             answer
         });
         let servers = [("127.0.0.1", unanswering), ("no.server.example", PORT), ("127.0.0.1", turning_away)];
-        let why = ask_each(&servers, &[], SHORT, system_clock).unwrap_err().to_string();
+        let why = ask_each(&servers, &Resolvers::default(), SHORT, system_clock).unwrap_err().to_string();
         assert_eq!(
             why,
             "no server gave the time: 127.0.0.1 at 127.0.0.1: no answer in 300 ms; no.server.example: the network gave no DNS server; \
@@ -456,11 +458,11 @@ mod tests {
         let answering = serving(|asked| served(asked, SERVED));
         let mut sought = Sought::default();
         assert!(sought.online(), "the first network has the servers asked");
-        assert!(ask_each(&[("127.0.0.1", unanswering)], &[], SHORT, system_clock).is_err());
+        assert!(ask_each(&[("127.0.0.1", unanswering)], &Resolvers::default(), SHORT, system_clock).is_err());
         assert!(!sought.failed(), "no network reached the internet meanwhile");
         assert_eq!(sought, Sought::Unset);
         assert!(sought.online(), "the next network has them asked again");
-        let time = ask_each(&[("127.0.0.1", answering)], &[], SHORT, system_clock).unwrap();
+        let time = ask_each(&[("127.0.0.1", answering)], &Resolvers::default(), SHORT, system_clock).unwrap();
         assert!(time.now() >= SERVED);
         sought.set();
         assert!(!sought.online(), "the time got once is enough");

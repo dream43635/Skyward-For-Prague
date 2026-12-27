@@ -1658,6 +1658,8 @@ mod tests {
                 mask: Ipv4Addr::new(255, 255, 240, 0),
                 router: Some(Ipv4Addr::new(192, 168, 64, 254)),
                 dns: vec![Ipv4Addr::new(119, 29, 29, 29)],
+                ipv6: Vec::new(),
+                router6: None,
                 signal: -52,
                 frequency: 5745,
                 speed: None,
