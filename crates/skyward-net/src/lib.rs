@@ -5,6 +5,7 @@ pub mod github;
 pub mod http;
 #[cfg(target_os = "android")]
 pub mod iface;
+pub mod ipv6;
 pub mod reach;
 pub mod release;
 pub mod saved;

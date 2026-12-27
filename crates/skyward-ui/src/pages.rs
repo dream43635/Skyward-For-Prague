@@ -3232,6 +3232,9 @@ pub fn wlan_network(cx: &Ctx) -> Frame {
             if let Some(router) = link.router {
                 items.push(detail(Outline::Router, l.pick(texts::wlan::ROUTER), router.to_string()));
             }
+            if let Some(address) = link.ipv6.first() {
+                items.push(detail(Outline::Address, l.among("IPv6 地址", "IPv6 位址", "IPv6 address"), address.to_string()));
+            }
         }
         _ => {
             items.push(detail(Outline::Signal, signal, fmt::signal(l, network.signal).to_string()));

@@ -8,8 +8,9 @@
 use anyhow::{bail, ensure, Context, Result};
 use skyward_config::{Firmware, Wlan as Config};
 use skyward_net::dhcp::{self, Kept, Lease};
-use skyward_net::http::Servers;
+use skyward_net::http::{Resolvers, Servers};
 use skyward_net::iface;
+use skyward_net::ipv6;
 use skyward_net::reach::{self, Reach};
 use skyward_net::saved::{Saved, Secret};
 use skyward_net::sntp::{self, Sought, Time};
@@ -225,6 +226,7 @@ struct Held {
     lease: Lease,
     at: Instant,
     phase: u8,
+    ipv6: ipv6::Ipv6,
 }
 
 impl Held {
@@ -560,20 +562,41 @@ impl Station {
             }
             return;
         }
+        // The router's advertisements give IPv6 (SLAAC) once the link
+        // accepts them; they also carry the IPv6 DNS servers. A lease kept
+        // keeps what its link gave.
+        let v6 = match (&r.lease, same) {
+            (Some(h), true) => h.ipv6.clone(),
+            _ => ipv6::setup(&self.cfg.interface),
+        };
+        if v6.addresses.is_empty() {
+            let _ = skyward_sys::kmsg(&format!("{} has no IPv6 address from its router", self.cfg.interface));
+        } else {
+            let _ = skyward_sys::kmsg(&format!(
+                "{} has IPv6 {:?}{} with DNS {:?}",
+                self.cfg.interface,
+                v6.addresses,
+                v6.router.map(|r| format!(" through {r}")).unwrap_or_default(),
+                v6.dns
+            ));
+        }
         let _ = skyward_sys::kmsg(&format!(
             "{} has {} ({}) through {:?} for {} s, kept again after {} s",
             self.cfg.interface, lease.address, lease.mask, lease.router, lease.seconds, lease.renew
         ));
-        *self.servers.lock().expect("the DNS servers are not held by a thread that panicked") = lease.dns.clone();
+        let resolvers = Resolvers { v4: lease.dns.clone(), v6: v6.dns.clone() };
+        *self.servers.lock().expect("the DNS servers are not held by a thread that panicked") = resolvers.clone();
         let mut link = Link::new(&lease, r.mac);
+        link.ipv6 = v6.addresses.clone();
+        link.router6 = v6.router;
         // An address kept keeps how far its network was found to reach; a
         // new one has it looked at.
         link.reach = match &self.state.joined {
             Some(Joined { stage: Stage::Connected(had), .. }) if same => had.reach.clone(),
             _ => None,
         };
-        let look = link.reach.is_none().then(|| lease.dns.clone());
-        r.lease = Some(Held { lease, at: Instant::now(), phase: 0 });
+        let look = link.reach.is_none().then(|| resolvers.clone());
+        r.lease = Some(Held { lease, at: Instant::now(), phase: 0, ipv6: v6 });
         if let Some(j) = &mut self.state.joined {
             j.stage = Stage::Connected(link);
         }
@@ -585,7 +608,7 @@ impl Station {
 
     /// Look how far the network joined reaches, on a thread of its own, the
     /// page's name looked up in the network's own DNS servers, `dns`.
-    fn probe(&mut self, dns: Vec<Ipv4Addr>) {
+    fn probe(&mut self, dns: Resolvers) {
         let (page, back) = (self.cfg.probe.clone(), self.back.clone());
         let Some(r) = &mut self.running else { return };
         r.probed += 1;
@@ -619,7 +642,7 @@ impl Station {
     /// the time on a thread of its own, their names looked up in the
     /// network's own DNS servers.
     fn ask_time(&mut self) {
-        let Some(dns) = self.running.as_ref().and_then(|r| r.lease.as_ref()).map(|h| h.lease.dns.clone()) else { return };
+        let dns = self.servers.lock().expect("the DNS servers are not held by a thread that panicked").clone();
         if !self.sought.online() {
             return;
         }
@@ -671,7 +694,7 @@ impl Station {
         if r.counted.take().is_some() {
             self.tell.tell(Report::Traffic(Traffic::default()));
         }
-        self.servers.lock().expect("the DNS servers are not held by a thread that panicked").clear();
+        *self.servers.lock().expect("the DNS servers are not held by a thread that panicked") = Resolvers::default();
     }
 
     fn timers(&mut self) {

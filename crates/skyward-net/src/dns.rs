@@ -5,7 +5,7 @@ use anyhow::{bail, Context, Result};
 use hickory_proto::op::{Message, MessageType, OpCode, Query, ResponseCode};
 use hickory_proto::rr::{Name, RData, RecordType};
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket};
 use std::time::Duration;
 
 const PORT: u16 = 53;
@@ -167,6 +167,186 @@ fn ask_tcp(host: &str, at: SocketAddrV4) -> Result<Result<Answer, std::io::Error
         Err(e) => return Ok(Err(e)),
     };
     match answer(&packet, id, host)? {
+        Some(answer) => Ok(Ok(answer)),
+        None => bail!("the DNS server at {at} answered another question"),
+    }
+}
+
+/// A question for the IPv6 addresses of `host`, numbered `id`.
+pub fn question_aaaa(id: u16, host: &str) -> Result<Vec<u8>> {
+    let name = Name::from_ascii(host).with_context(|| format!("{host} is not a name DNS knows"))?;
+    let mut m = Message::new(id, MessageType::Query, OpCode::Query);
+    m.metadata.recursion_desired = true;
+    m.add_query(Query::query(name, RecordType::AAAA));
+    m.to_vec().context("put a DNS question together")
+}
+
+/// What a server answered to a question for the IPv6 addresses of `host`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer6 {
+    Addresses(Vec<Ipv6Addr>),
+    Truncated,
+    Unanswered(ResponseCode),
+}
+
+/// The answer `packet` gives to the AAAA question `id`, after the names it
+/// points to; a packet that answers another question gives none.
+fn answer6(packet: &[u8], id: u16, host: &str) -> Result<Option<Answer6>> {
+    let Ok(m) = Message::from_vec(packet) else { return Ok(None) };
+    if m.metadata.id != id || m.metadata.message_type != MessageType::Response {
+        return Ok(None);
+    }
+    if m.metadata.truncation {
+        return Ok(Some(Answer6::Truncated));
+    }
+    match m.metadata.response_code {
+        ResponseCode::NoError => {}
+        ResponseCode::NXDomain => bail!("{host} does not exist"),
+        other => return Ok(Some(Answer6::Unanswered(other))),
+    }
+    let addresses: Vec<Ipv6Addr> = m
+        .answers
+        .iter()
+        .filter_map(|record| match &record.data {
+            RData::AAAA(a) => Some(a.0),
+            _ => None,
+        })
+        .collect();
+    if addresses.is_empty() {
+        bail!("{host} has no IPv6 address");
+    }
+    Ok(Some(Answer6::Addresses(addresses)))
+}
+
+/// The addresses of `host` of both families, asked of the IPv4 servers `v4`
+/// and the IPv6 servers `v6` the network gave. IPv4 addresses come first
+/// where there are any, then the IPv6 ones as a fallback; a network with
+/// only the IPv6 servers and addresses still works.
+pub fn lookup_addr(host: &str, v4: &[Ipv4Addr], v6: &[Ipv6Addr]) -> Result<Vec<IpAddr>> {
+    if let Ok(address) = host.parse::<IpAddr>() {
+        return Ok(vec![address]);
+    }
+    let mut out = Vec::new();
+    let mut why = None;
+    if !v4.is_empty() {
+        match lookup(host, v4) {
+            Ok(found) => out.extend(found.into_iter().map(IpAddr::V4)),
+            Err(e) => why = Some(e),
+        }
+    }
+    if !v6.is_empty() {
+        match lookup6(host, v6) {
+            Ok(found) => out.extend(found.into_iter().map(IpAddr::V6)),
+            Err(e) => {
+                if why.is_none() {
+                    why = Some(e);
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        if let Some(e) = why {
+            return Err(e);
+        }
+        bail!("the network gave no DNS server");
+    }
+    Ok(out)
+}
+
+/// The IPv6 addresses of `host`, asked of the IPv6 `servers` in turn.
+pub fn lookup6(host: &str, servers: &[Ipv6Addr]) -> Result<Vec<Ipv6Addr>> {
+    if let Ok(address) = host.parse::<Ipv6Addr>() {
+        return Ok(vec![address]);
+    }
+    if host.parse::<Ipv4Addr>().is_ok() {
+        bail!("{host} has no IPv6 address");
+    }
+    if servers.is_empty() {
+        bail!("the network gave no IPv6 DNS server");
+    }
+    let at: Vec<SocketAddr> = servers.iter().map(|server| SocketAddr::new(IpAddr::V6(*server), PORT)).collect();
+    ask6_in_turn(host, &at)
+}
+
+fn ask6_in_turn(host: &str, servers: &[SocketAddr]) -> Result<Vec<Ipv6Addr>> {
+    let mut last = None;
+    for server in servers {
+        match ask6_server(host, *server)? {
+            Ok(found) => return Ok(found),
+            Err(why) => last = Some(why),
+        }
+    }
+    Err(last.expect("there was a server to ask"))
+}
+
+fn ask6_server(host: &str, at: SocketAddr) -> Result<Result<Vec<Ipv6Addr>, anyhow::Error>> {
+    let unanswered = |code: ResponseCode| anyhow::anyhow!("the DNS server at {} answered {code} for {host}", at.ip());
+    match ask6(host, at)? {
+        Some(Answer6::Addresses(found)) => return Ok(Ok(found)),
+        Some(Answer6::Unanswered(code)) => return Ok(Err(unanswered(code))),
+        Some(Answer6::Truncated) | None => {}
+    }
+    Ok(match ask6_tcp(host, at)? {
+        Ok(Answer6::Addresses(found)) => Ok(found),
+        Ok(Answer6::Unanswered(code)) => Err(unanswered(code)),
+        Ok(Answer6::Truncated) => bail!("the DNS server at {at} cut its answer short over TCP too"),
+        Err(why) => Err(anyhow::anyhow!("the DNS server at {} did not answer over UDP, nor over TCP: {why}", at.ip())),
+    })
+}
+
+/// The local address a UDP socket to `at` has to be bound to: any of the
+/// same family.
+fn wildcard(at: SocketAddr) -> SocketAddr {
+    match at {
+        SocketAddr::V4(_) => SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
+        SocketAddr::V6(_) => SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0),
+    }
+}
+
+fn ask6(host: &str, at: SocketAddr) -> Result<Option<Answer6>> {
+    let id = id();
+    let q = question_aaaa(id, host)?;
+    let s = UdpSocket::bind(wildcard(at)).context("make a DNS socket")?;
+    s.set_read_timeout(Some(WAIT)).context("time the DNS socket")?;
+    s.send_to(&q, at).with_context(|| format!("ask the DNS server at {at}"))?;
+    let mut buf = [0u8; 1500];
+    loop {
+        let (n, from) = match s.recv_from(&mut buf) {
+            Ok(got) => got,
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => return Ok(None),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e).with_context(|| format!("read the answer of the DNS server at {at}")),
+        };
+        if from.ip() != at.ip() {
+            continue;
+        }
+        if let Some(answer) = answer6(&buf[..n], id, host)? {
+            return Ok(Some(answer));
+        }
+    }
+}
+
+fn ask6_tcp(host: &str, at: SocketAddr) -> Result<Result<Answer6, std::io::Error>> {
+    let id = id();
+    let q = question_aaaa(id, host)?;
+    let exchange = || -> std::io::Result<Vec<u8>> {
+        let mut s = TcpStream::connect_timeout(&at, WAIT)?;
+        s.set_read_timeout(Some(WAIT))?;
+        s.set_write_timeout(Some(WAIT))?;
+        let len = u16::try_from(q.len()).map_err(std::io::Error::other)?;
+        s.write_all(&len.to_be_bytes())?;
+        s.write_all(&q)?;
+        let mut len = [0u8; 2];
+        s.read_exact(&mut len)?;
+        let mut packet = vec![0u8; u16::from_be_bytes(len) as usize];
+        s.read_exact(&mut packet)?;
+        Ok(packet)
+    };
+    let packet = match exchange() {
+        Ok(packet) => packet,
+        Err(e) => return Ok(Err(e)),
+    };
+    match answer6(&packet, id, host)? {
         Some(answer) => Ok(Ok(answer)),
         None => bail!("the DNS server at {at} answered another question"),
     }
