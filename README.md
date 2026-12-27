@@ -17,7 +17,7 @@ Skyward 是用 Rust 从零编写的 recovery：解密 data、安装与 OTA 更�
 | 功能 | 状态 |
 | --- | --- |
 | 亮屏 / 显示 | 可用 |
-| 触摸（Goodix） | 可用 |
+| 触摸（Goodix / FocalTech） | 可用 |
 | data 解密（锁屏密码） | 可用 |
 | MTP / adb | 可用 |
 | OTG 主机模式 + U 盘（FAT32 / exFAT） | 可用（`devices/prague.d/prague-otg.sh` 开机自启，插上 OTG 自动切 host） |
@@ -39,7 +39,7 @@ Skyward 是用 Rust 从零编写的 recovery：解密 data、安装与 OTA 更�
 | `crates/skyward-ui/src/pages.rs`、`app/frame.rs`、`app/draw.rs`、`widgets.rs` | 关于本机页新增「K90 Max 适配」行，作者行显示为「原作者：Kirk Lin」。 |
 | `crates/skyward-bootimg/src/ramdisk.rs` | 给 unix-only 的导入/函数加 `#[cfg(unix)]`，让 host 版 `skyward-pack` 能在 Windows 上编（Android 侧行为不变）。 |
 | `crates/skyward-programs/Cargo.toml`、`src/lib.rs` | 把 `skyward-omapi` 与 `secure` / `naming` 模块限制到 Android 目标，同上为了 host 端打包器可编译。 |
-| `devices/prague.toml` 的 `[modules].load` 与 `[touch].writes` | 触摸：`xiaomi_touch_prague`、`goodix_core_prague`（会自动带出 scp 等依赖）；`/sys/class/touch/touch_dev/enable_touch_raw = 0`。 |
+| `devices/prague.toml` 的 `[modules].load` 与 `[touch].writes` | 触摸：`xiaomi_touch_prague`、`goodix_core_prague`、`focaltech_touch_prague`（会自动带出 scp 等依赖）；`/sys/class/touch/touch_dev/enable_touch_raw = 0`。 |
 | `devices/prague.d/prague-wlan.sh`、`skyward-prague-wlan.rc` | 新增。照 dali 0.6.1 的 WLAN 脚本适配 MT6653（`wlan_drv_gen4m_6993_6653`），开机拉起 conninfra / WLAN / 校准和 wpa_supplicant。 |
 | `devices/prague.d/prague-otg.sh`、`skyward-prague-otg.rc` | 新增。OTG watcher 开机自启（usb_role `16751000.usb0`），插上 OTG 转接头自动切 host。 |
 | `crates/skyward-info/src/lib.rs` | 新增 `PORT_VERSION = "v0.1"`：本移植版在 UI 里显示的版本（关于本机、设备信息、设置），也是自动更新比较用的版本；上游 `VERSION`（0.6.1）保留给 MTP / 诊断。 |
