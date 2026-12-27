@@ -9,11 +9,14 @@ use std::net::Ipv6Addr;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::time::{Duration, Instant};
 
-/// How long the router is given to advertise after it is asked.
-const WAIT_RA: Duration = Duration::from_millis(1200);
+/// How long the router is given to advertise after it is asked. An
+/// Android hotspot may take a few seconds to answer the first solicitation
+/// (about 3.5 s after the association on the K20 Pro's hotspot).
+const WAIT_RA: Duration = Duration::from_millis(2500);
 /// How long a global address the router advertised is given to settle
-/// (duplicate address detection takes about a second).
-const WAIT_ADDR: Duration = Duration::from_millis(2200);
+/// (duplicate address detection takes about a second), and for a late
+/// advertisement to bring one.
+const WAIT_ADDR: Duration = Duration::from_millis(5000);
 
 /// IPv6 DNS servers used when the router advertises a prefix but no RDNSS:
 /// the same anycast resolvers the phone's own system reaches, v6 side.
