@@ -3227,10 +3227,13 @@ pub fn wlan_network(cx: &Ctx) -> Frame {
             }
             items.push(detail(Outline::Signal, signal, fmt::signal(l, link.signal).to_string()));
             items.push(security);
-            items.push(detail(Outline::Address, l.pick(texts::wlan::IP_ADDRESS), link.address.to_string()));
-            items.push(detail(Outline::Mask, l.pick(texts::wlan::SUBNET_MASK), link.mask.to_string()));
-            if let Some(router) = link.router {
-                items.push(detail(Outline::Router, l.pick(texts::wlan::ROUTER), router.to_string()));
+            // An IPv6-only link (developer switch) has no IPv4 lease to show.
+            if !link.address.is_unspecified() {
+                items.push(detail(Outline::Address, l.pick(texts::wlan::IP_ADDRESS), link.address.to_string()));
+                items.push(detail(Outline::Mask, l.pick(texts::wlan::SUBNET_MASK), link.mask.to_string()));
+                if let Some(router) = link.router {
+                    items.push(detail(Outline::Router, l.pick(texts::wlan::ROUTER), router.to_string()));
+                }
             }
             if let Some(address) = link.ipv6.first() {
                 items.push(detail(Outline::Address, l.among("IPv6 地址", "IPv6 位址", "IPv6 address"), address.to_string()));

@@ -95,6 +95,9 @@ enum Inbox {
 enum Asked {
     Got(Lease),
     Kept(Kept),
+    /// An IPv6-only test: no DHCPv4 lease, only what the router's
+    /// advertisements gave.
+    Ipv6(ipv6::Ipv6),
 }
 
 /// What the thread tells the screen: how the WLAN stands, how fast data
@@ -514,6 +517,24 @@ impl Station {
         r.asking = Some((n, stop.clone()));
         let mac = r.mac;
         let keeping = r.lease.as_ref().map(|h| (h.lease.clone(), h.phase));
+        if ipv6_only() {
+            // Test switch: skip DHCPv4 and let IPv6 alone address the
+            // interface, as on an IPv6-only network. The router
+            // advertisement may take a few seconds to come, so look a
+            // few times before giving up.
+            thread::spawn(move || {
+                let mut v6 = ipv6::Ipv6::default();
+                for _ in 0..8 {
+                    v6 = ipv6::setup(&interface);
+                    if !v6.addresses.is_empty() {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(250));
+                }
+                back.tell(Inbox::Address(n, Ok(Asked::Ipv6(v6))));
+            });
+            return;
+        }
         thread::spawn(move || {
             let answer = match keeping {
                 None => dhcp::obtain(&interface, mac, &stop).map(Asked::Got),
@@ -531,6 +552,7 @@ impl Station {
         r.asking = None;
         let lease = match answer {
             Ok(Asked::Got(lease)) | Ok(Asked::Kept(Kept::Kept(lease))) => lease,
+            Ok(Asked::Ipv6(v6)) => return self.addressed_v6(v6),
             Ok(Asked::Kept(Kept::Unanswered)) => {
                 if let Some(h) = &mut r.lease {
                     h.phase += 1;
@@ -603,6 +625,55 @@ impl Station {
         if let Some(dns) = look {
             self.probe(dns);
         }
+        self.poll_link();
+    }
+
+    /// The IPv6-only test got an address (or none) from the router without
+    /// any IPv4 lease: the link is up once an IPv6 address is there, with
+    /// only the IPv6 DNS servers the advertisement gave.
+    fn addressed_v6(&mut self, v6: ipv6::Ipv6) {
+        let mac = match &self.running {
+            Some(r) => r.mac,
+            None => return,
+        };
+        if v6.addresses.is_empty() {
+            let _ = skyward_sys::kmsg(&format!("IPv6-only (test): {} has no IPv6 address from its router", self.cfg.interface));
+            let Some(r) = &mut self.running else { return };
+            r.retry_at = Some(Instant::now() + RETRY);
+            if let Some(j) = &mut self.state.joined {
+                j.stage = Stage::NoAddress("no IPv6 address".into());
+            }
+            return;
+        }
+        let _ = skyward_sys::kmsg(&format!(
+            "IPv6-only (test): {} has IPv6 {:?}{} with DNS {:?} (no DHCPv4)",
+            self.cfg.interface,
+            v6.addresses,
+            v6.router.map(|r| format!(" through {r}")).unwrap_or_default(),
+            v6.dns
+        ));
+        let resolvers = Resolvers { v4: Vec::new(), v6: v6.dns.clone() };
+        *self.servers.lock().expect("the DNS servers are not held by a thread that panicked") = resolvers.clone();
+        let mac: Vec<String> = mac.iter().map(|b| format!("{b:02x}")).collect();
+        let mut link = Link {
+            address: Ipv4Addr::UNSPECIFIED,
+            mask: Ipv4Addr::UNSPECIFIED,
+            router: None,
+            dns: Vec::new(),
+            ipv6: v6.addresses.clone(),
+            router6: v6.router,
+            signal: 0,
+            frequency: 0,
+            speed: None,
+            generation: None,
+            mac: mac.join(":"),
+            reach: None,
+        };
+        link.reach = None;
+        if let Some(j) = &mut self.state.joined {
+            j.stage = Stage::Connected(link);
+        }
+        self.probe(resolvers);
         self.poll_link();
     }
 
@@ -771,6 +842,14 @@ impl Station {
         link.speed = fields.get("LINKSPEED").and_then(|v| v.parse().ok());
         link.generation = supplicant::fields(&status).get("wifi_generation").and_then(|v| v.parse().ok());
     }
+}
+
+/// A test switch for IPv6-only networks: when this file exists the WLAN
+/// does not ask DHCPv4 for an address and counts the link as up once IPv6
+/// alone gives it one. Used on a dual-stack hotspot to exercise the
+/// IPv6-only path; remove the file and reboot to go back to dual stack.
+fn ipv6_only() -> bool {
+    Path::new("/metadata/skyward/ipv6-only").exists()
 }
 
 /// Run a device's WLAN power script (`on` or `off`), which on platforms

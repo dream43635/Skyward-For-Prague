@@ -244,6 +244,17 @@ pub fn lookup_addr(host: &str, v4: &[Ipv4Addr], v6: &[Ipv6Addr]) -> Result<Vec<I
             }
         }
     }
+    // An IPv6-only network with NAT64: a name with only IPv4 addresses is
+    // reached through the NAT64 prefix. A DNS64 resolver has already
+    // synthesized the AAAA above; a plain resolver has not, so the A is asked
+    // for over IPv6 and put behind the NAT64 prefix here (RFC 6147, 6052).
+    if out.is_empty() && v4.is_empty() && !v6.is_empty() {
+        if let Ok(found) = lookup_a6(host, v6) {
+            if let Some(prefix) = nat64_prefix(v6) {
+                out.extend(found.into_iter().map(|a| IpAddr::V6(nat64_address(prefix, a))));
+            }
+        }
+    }
     if out.is_empty() {
         if let Some(e) = why {
             return Err(e);
@@ -350,6 +361,143 @@ fn ask6_tcp(host: &str, at: SocketAddr) -> Result<Result<Answer6, std::io::Error
         Some(answer) => Ok(Ok(answer)),
         None => bail!("the DNS server at {at} answered another question"),
     }
+}
+
+// --- DNS64: names that have only IPv4 addresses, through NAT64 ---
+
+/// The well-known NAT64 prefix (RFC 6052): `64:ff9b::/96`.
+const NAT64_WKP: [u8; 12] = [0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0];
+
+/// The IPv6 address `v4` is reached at through the /96 NAT64 `prefix`.
+fn nat64_address(prefix: [u8; 12], v4: Ipv4Addr) -> Ipv6Addr {
+    let o = v4.octets();
+    Ipv6Addr::from([
+        prefix[0], prefix[1], prefix[2], prefix[3], prefix[4], prefix[5], prefix[6], prefix[7], prefix[8], prefix[9],
+        prefix[10], prefix[11], o[0], o[1], o[2], o[3],
+    ])
+}
+
+/// The DNS64 prefix this network uses: the one `ipv4only.arpa` answers with
+/// (RFC 7050), or the well-known one where it answers nothing.
+fn nat64_prefix(v6: &[Ipv6Addr]) -> Option<[u8; 12]> {
+    if let Ok(found) = lookup6("ipv4only.arpa", v6) {
+        for a in found {
+            let o = a.octets();
+            if (o[12..] == [192, 0, 0, 170] || o[12..] == [192, 0, 0, 171]) && o[..12] != [0; 12] {
+                let mut prefix = [0u8; 12];
+                prefix.copy_from_slice(&o[..12]);
+                return Some(prefix);
+            }
+        }
+    }
+    Some(NAT64_WKP)
+}
+
+/// What a server answered to a question for the IPv4 addresses of `host`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AnswerA {
+    Addresses(Vec<Ipv4Addr>),
+    Truncated,
+    Unanswered(ResponseCode),
+}
+
+fn answer_a(packet: &[u8], id: u16, host: &str) -> Result<Option<AnswerA>> {
+    let Ok(m) = Message::from_vec(packet) else { return Ok(None) };
+    if m.metadata.id != id || m.metadata.message_type != MessageType::Response {
+        return Ok(None);
+    }
+    if m.metadata.truncation {
+        return Ok(Some(AnswerA::Truncated));
+    }
+    match m.metadata.response_code {
+        ResponseCode::NoError => {}
+        ResponseCode::NXDomain => bail!("{host} does not exist"),
+        other => return Ok(Some(AnswerA::Unanswered(other))),
+    }
+    let addresses: Vec<Ipv4Addr> = m
+        .answers
+        .iter()
+        .filter_map(|record| match &record.data {
+            RData::A(a) => Some(a.0),
+            _ => None,
+        })
+        .collect();
+    if addresses.is_empty() {
+        bail!("{host} has no IPv4 address");
+    }
+    Ok(Some(AnswerA::Addresses(addresses)))
+}
+
+fn ask6_a(host: &str, at: SocketAddr) -> Result<Option<AnswerA>> {
+    let id = id();
+    let q = question(id, host)?;
+    let s = UdpSocket::bind(wildcard(at)).context("make a DNS socket")?;
+    s.set_read_timeout(Some(WAIT)).context("time the DNS socket")?;
+    s.send_to(&q, at).with_context(|| format!("ask the DNS server at {at}"))?;
+    let mut buf = [0u8; 1500];
+    loop {
+        let (n, from) = match s.recv_from(&mut buf) {
+            Ok(got) => got,
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => return Ok(None),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e).with_context(|| format!("read the answer of the DNS server at {at}")),
+        };
+        if from.ip() != at.ip() {
+            continue;
+        }
+        if let Some(answer) = answer_a(&buf[..n], id, host)? {
+            return Ok(Some(answer));
+        }
+    }
+}
+
+fn ask6_a_tcp(host: &str, at: SocketAddr) -> Result<Result<AnswerA, std::io::Error>> {
+    let id = id();
+    let q = question(id, host)?;
+    let exchange = || -> std::io::Result<Vec<u8>> {
+        let mut s = TcpStream::connect_timeout(&at, WAIT)?;
+        s.set_read_timeout(Some(WAIT))?;
+        s.set_write_timeout(Some(WAIT))?;
+        let len = u16::try_from(q.len()).map_err(std::io::Error::other)?;
+        s.write_all(&len.to_be_bytes())?;
+        s.write_all(&q)?;
+        let mut len = [0u8; 2];
+        s.read_exact(&mut len)?;
+        let mut packet = vec![0u8; u16::from_be_bytes(len) as usize];
+        s.read_exact(&mut packet)?;
+        Ok(packet)
+    };
+    let packet = match exchange() {
+        Ok(packet) => packet,
+        Err(e) => return Ok(Err(e)),
+    };
+    match answer_a(&packet, id, host)? {
+        Some(answer) => Ok(Ok(answer)),
+        None => bail!("the DNS server at {at} answered another question"),
+    }
+}
+
+/// The IPv4 addresses of `host`, asked over the IPv6 `servers` (for NAT64).
+fn lookup_a6(host: &str, servers: &[Ipv6Addr]) -> Result<Vec<Ipv4Addr>> {
+    if let Ok(address) = host.parse::<Ipv4Addr>() {
+        return Ok(vec![address]);
+    }
+    let mut last = None;
+    for server in servers {
+        let at = SocketAddr::new(IpAddr::V6(*server), PORT);
+        let unanswered = |code: ResponseCode| anyhow::anyhow!("the DNS server at {} answered {code} for {host}", at.ip());
+        match ask6_a(host, at)? {
+            Some(AnswerA::Addresses(found)) => return Ok(found),
+            Some(AnswerA::Unanswered(code)) => last = Some(unanswered(code)),
+            Some(AnswerA::Truncated) | None => match ask6_a_tcp(host, at)? {
+                Ok(AnswerA::Addresses(found)) => return Ok(found),
+                Ok(AnswerA::Unanswered(code)) => last = Some(unanswered(code)),
+                Ok(AnswerA::Truncated) => last = Some(anyhow::anyhow!("the DNS server at {at} cut its answer short over TCP too")),
+                Err(why) => last = Some(anyhow::anyhow!("the DNS server at {} did not answer over UDP, nor over TCP: {why}", at.ip())),
+            },
+        }
+    }
+    Err(last.unwrap_or_else(|| anyhow::anyhow!("the network gave no IPv6 DNS server")))
 }
 
 #[cfg(test)]
