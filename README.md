@@ -27,7 +27,7 @@ Skyward 是用 Rust 从零编写的 recovery：解密 data、安装与 OTA 更�
 | U 盘 NTFS | 不支持（内核未编译 NTFS） |
 
 > 红米K90Max官方刷机包详见https://miuiver.com/tag/prague-stable-rom/
-
+（如刷rec失败可自行下载当前系统版本的官方卡刷包提取vendor_boot）
 ## 相对 dali 0.6.1 的改动
 
 | 文件 | 改动 |
