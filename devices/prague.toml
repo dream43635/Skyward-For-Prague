@@ -25,10 +25,10 @@ backlight = "/sys/class/leds/lcd-backlight"
 keep_panel_active = true
 
 [modules]
-load = ["p73", "xiaomi_touch_prague", "goodix_core_prague", "mcupm_v3", "mtk_peak_power_budget", "flashlight", "leds-mt6379", "leds-mt6379pmic", "aw8693x_vibrator"]
+load = ["p73", "xiaomi_touch_prague", "goodix_core_prague", "focaltech_touch_prague", "mcupm_v3", "mtk_peak_power_budget", "flashlight", "leds-mt6379", "leds-mt6379pmic", "aw8693x_vibrator"]
 sources = ["vendor_boot", "system_dlkm", "vendor_dlkm"]
 
-# prague's touch panel is a Goodix one behind Xiaomi's touch layer. Its input
+# prague's touch panel can be Goodix or FocalTech behind Xiaomi's touch layer. Its input
 # device only reports finger coordinates once raw mode is switched off; the
 # stock system does the same through the touch feature service.
 [touch]
