@@ -523,7 +523,7 @@ pub fn modules(cx: &Ctx) -> Frame {
                     widgets::list(&mut c, t, f, y, &[Row::new(l.among("没有 Root 模块", "沒有 Root 模組", "No root modules")).trail(Trail::None)]).bottom
                 }
                 None => {
-                    let mut rows: Vec<Row> = view
+                    let rows: Vec<Row> = view
                         .root
                         .iter()
                         .map(|m| {
@@ -531,16 +531,20 @@ pub fn modules(cx: &Ctx) -> Frame {
                             if m.note.is_empty() { row } else { row.subtitle(m.note.as_str()) }
                         })
                         .collect();
-                    let labels: Vec<String> = view.root.iter().map(|m| format!("{} {}", l.pick(texts::files::DELETE), m.name)).collect();
-                    for label in &labels {
-                        rows.push(Row::new(label.as_str()).tint(t.pal.danger).trail(Trail::None));
-                    }
                     let list = widgets::list(&mut c, t, f, y, &rows);
-                    let n = view.root.len();
-                    out.extend(list.rows.iter().enumerate().map(|(i, &rect)| Hit {
-                        rect,
-                        action: if i < n { Action::ModulesRoot(i) } else { Action::AskDeleteModule(i - n) },
-                    }));
+                    out.extend(list.rows.iter().enumerate().map(|(i, &rect)| Hit { rect, action: Action::ModulesRoot(i) }));
+                    // A red "delete" sits in the same row, left of the switch. It is
+                    // added after the row's own hit, so a touch there finds it first.
+                    let m = &t.m;
+                    let sw_left = m.w as f32 - m.margin - m.inner - m.switch_w;
+                    let delete = l.pick(texts::files::DELETE);
+                    let w = c.text_width(&f.body, delete, m.sub_px);
+                    let bw = w + m.dp(24.0);
+                    for (i, &rect) in list.rows.iter().enumerate() {
+                        let bx = sw_left - m.value_gap - bw;
+                        c.text_vc(&f.body, delete, bx + (bw - w) / 2.0, rect.y + rect.h / 2.0, m.sub_px, t.pal.danger, None);
+                        out.push(Hit { rect: Rect::new(bx, rect.y, bw, rect.h), action: Action::AskDeleteModule(i) });
+                    }
                     let mut bottom = list.bottom;
                     if let Some(name) = &s.asking_module {
                         let y = widgets::footnote(&mut c, t, f, bottom, &format!("{} {name}?", l.pick(texts::files::DELETE)));
