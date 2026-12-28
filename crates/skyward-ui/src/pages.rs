@@ -3440,13 +3440,38 @@ pub fn wlan(cx: &Ctx) -> Frame {
     let mut out = Vec::new();
     let top = t.m.content_top;
     let on = !matches!(w.power, Power::Off | Power::Failed(_));
+    let wifi_ip = w.joined.as_ref().and_then(|j| match &j.stage {
+        Joining::Connected(link) => Some(link.address),
+        _ => None,
+    });
     let switch = widgets::list(&mut c, t, f, top, &[
         Row::new(l.pick(texts::page::WLAN)).trail(Trail::Switch(on)),
         Row::new(l.pick(texts::wlan::KEEP_PASSWORDS)).trail(Trail::Switch(s.keep_wlan)),
+        Row::new(l.among("无线 ADB", "無線 ADB", "Wireless ADB")).trail(Trail::Switch(s.wireless_adb)),
+        Row::new(l.among("局域网文件服务", "區域網路檔案服務", "LAN file service")).trail(Trail::Switch(s.lan_files)),
     ]);
-    out.extend(hits(&switch.rows, &[Action::Toggle(Switch::Wlan), Action::Toggle(Switch::KeepWlan)]));
+    out.extend(hits(&switch.rows, &[
+        Action::Toggle(Switch::Wlan),
+        Action::Toggle(Switch::KeepWlan),
+        Action::Toggle(Switch::WirelessAdb),
+        Action::Toggle(Switch::LanFiles),
+    ]));
     let mut y = switch.bottom;
     y = widgets::footnote(&mut c, t, f, y, l.pick(texts::wlan::KEEP_PASSWORDS_NOTE));
+    if s.wireless_adb {
+        let note = match wifi_ip {
+            Some(ip) => l.among(format!("在电脑上执行 adb connect {ip}:5555"), format!("在電腦上執行 adb connect {ip}:5555"), format!("On a computer: adb connect {ip}:5555")),
+            None => l.among("连接 WLAN 后在电脑上执行 adb connect <IP>:5555".to_string(), "連線 WLAN 後在電腦上執行 adb connect <IP>:5555".to_string(), "Join a WLAN, then on a computer: adb connect <IP>:5555".to_string()),
+        };
+        y = widgets::footnote(&mut c, t, f, y, &note);
+    }
+    if s.lan_files {
+        let note = match wifi_ip {
+            Some(ip) => l.among(format!("在浏览器打开 http://{ip}:8080"), format!("在瀏覽器開啟 http://{ip}:8080"), format!("Open http://{ip}:8080 in a browser")),
+            None => l.among("连接 WLAN 后在浏览器打开 http://<IP>:8080".to_string(), "連線 WLAN 後在瀏覽器開啟 http://<IP>:8080".to_string(), "Join a WLAN, then open http://<IP>:8080 in a browser".to_string()),
+        };
+        y = widgets::footnote(&mut c, t, f, y, &note);
+    }
     match &w.power {
         Power::Off => y = widgets::footnote(&mut c, t, f, y, l.pick(texts::wlan::TURN_ON_NOTE)),
         Power::Failed(why) => y = widgets::footnote(&mut c, t, f, y, &texts::wlan::cant_turn_on(l, why)),

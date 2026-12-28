@@ -1784,6 +1784,8 @@ struct Pages<'a> {
     servers: Servers,
     /// The WLAN, on a phone whose driver the recovery brings up.
     wlan: Option<wlan::Worker>,
+    /// Wireless ADB and the LAN file service, while their switches are on.
+    shares: crate::share::Shares,
     /// The networks the WLAN was last told to ask for by name in its
     /// scans: those kept that hide their names.
     named: Vec<Vec<u8>>,
@@ -2118,6 +2120,7 @@ impl<'a> Pages<'a> {
             switched: false,
             servers: Arc::new(Mutex::new(Resolvers::default())),
             wlan: None,
+            shares: crate::share::Shares::new(),
             named: Vec::new(),
             scanned_at: Instant::now(),
             checker: None,
@@ -3132,6 +3135,18 @@ impl Pages<'_> {
             }
         }
         let wlan_on = self.app.state.wlan.as_ref().is_some_and(|w| w.power == WlanPower::On);
+        let ip = self
+            .app
+            .state
+            .wlan
+            .as_ref()
+            .filter(|w| w.power == WlanPower::On)
+            .and_then(|w| w.joined.as_ref())
+            .and_then(|j| match &j.stage {
+                Joining::Connected(link) => Some(link.address),
+                _ => None,
+            });
+        self.shares.sync(ip, self.app.state.wireless_adb, self.app.state.lan_files);
         if self.app.screen() == Screen::Wlan && wlan_on && self.scanned_at.elapsed() >= SCAN_EVERY {
             self.scanned_at = Instant::now();
             wlan_worker(&self.wlan)?.send(wlan::Command::Scan);
