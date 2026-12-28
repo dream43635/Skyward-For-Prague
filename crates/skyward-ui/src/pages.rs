@@ -566,10 +566,19 @@ pub fn modules(cx: &Ctx) -> Frame {
                         .root
                         .iter()
                         .map(|m| {
-                            if m.display.trim().is_empty() {
-                                short_cn_name(&m.desc).unwrap_or_else(|| m.name.clone())
+                            let display = m.display.trim();
+                            let has_han = |s: &str| s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+                            // Keep a Chinese module name as given. An English one
+                            // gets the Chinese summary from module.prop when there
+                            // is one, so the title is in Chinese wherever possible.
+                            if has_han(display) {
+                                display.to_string()
+                            } else if let Some(cn) = short_cn_name(&m.desc) {
+                                cn
+                            } else if !display.is_empty() {
+                                display.to_string()
                             } else {
-                                m.display.clone()
+                                m.name.clone()
                             }
                         })
                         .collect();
