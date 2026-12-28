@@ -1781,17 +1781,21 @@ fn tag_room(c: &Canvas, t: &Theme, f: &Fonts, r: &Row) -> f32 {
 }
 
 fn draw_row(c: &mut Canvas, t: &Theme, f: &Fonts, r: &Row, lay: &Layout, top: f32, tone: &Tone) {
+    draw_row_at(c, t, f, r, lay, top, tone, 0.0);
+}
+
+fn draw_row_at(c: &mut Canvas, t: &Theme, f: &Fonts, r: &Row, lay: &Layout, top: f32, tone: &Tone, dx: f32) {
     let m = &t.m;
     let card_x = m.margin;
     let right = m.w as f32 - m.margin;
     let cy = top + lay.h / 2.0;
     if let Some((color, icon)) = r.icon {
-        icons::tile(c, t, card_x + m.inner, cy - m.icon / 2.0, color, icon);
+        icons::tile(c, t, card_x + m.inner + dx, cy - m.icon / 2.0, color, icon);
     }
     if let Some(level) = r.fan {
-        wlan_fan(c, card_x + m.dp(FAN_CX), cy, m.dp(FAN_R), level, tone.text, tone.faint);
+        wlan_fan(c, card_x + m.dp(FAN_CX) + dx, cy, m.dp(FAN_R), level, tone.text, tone.faint);
     }
-    let tx = card_x + lay.text_x;
+    let tx = card_x + lay.text_x + dx;
     let color = r.tint.unwrap_or(tone.text);
     // A tag takes its room from the title's.
     let title_room = (lay.text_max - tag_room(c, t, f, r)).max(0.0);
@@ -1829,29 +1833,29 @@ fn draw_row(c: &mut Canvas, t: &Theme, f: &Fonts, r: &Row, lay: &Layout, top: f3
     }
     match r.trail {
         Trail::None => {}
-        Trail::Arrow => chevron(c, t, right - m.chevron_inset, cy, tone.chevron),
+        Trail::Arrow => chevron(c, t, right - m.chevron_inset + dx, cy, tone.chevron),
         Trail::Value(_) => {
-            let chev_left = right - m.chevron_inset - m.chevron_w;
-            chevron(c, t, right - m.chevron_inset, cy, tone.chevron);
+            let chev_left = right - m.chevron_inset - m.chevron_w + dx;
+            chevron(c, t, right - m.chevron_inset + dx, cy, tone.chevron);
             lay.draw_value(c, t, f, chev_left - m.value_gap, cy, tone.value);
         }
-        Trail::Text(_) => lay.draw_value(c, t, f, right - m.inner, cy, tone.value),
-        Trail::Switch(on) => switch(c, t, right - m.inner, cy, on),
+        Trail::Text(_) => lay.draw_value(c, t, f, right - m.inner + dx, cy, tone.value),
+        Trail::Switch(on) => switch(c, t, right - m.inner + dx, cy, on),
         Trail::Badge(s) => {
             let (bw, bh) = (m.badge_w, m.badge_h);
-            let bx = right - m.inner - bw;
+            let bx = right - m.inner - bw + dx;
             c.fill_round_rect(bx, cy - bh / 2.0, bw, bh, bh / 2.0, t.pal.badge);
             c.text_center(&f.badge, s, bx + bw / 2.0, cy, m.badge_px, t.pal.accent);
         }
-        Trail::Check(on) => check_circle(c, t, right - m.inner - m.dp(12.0), cy, on),
+        Trail::Check(on) => check_circle(c, t, right - m.inner - m.dp(12.0) + dx, cy, on),
         Trail::CheckValue(_, check) => {
             if let Some(on) = check {
-                check_circle(c, t, right - m.inner - m.dp(12.0), cy, on);
+                check_circle(c, t, right - m.inner - m.dp(12.0) + dx, cy, on);
             }
-            lay.draw_value(c, t, f, right - m.inner - m.dp(24.0) - m.value_gap, cy, tone.value);
+            lay.draw_value(c, t, f, right - m.inner - m.dp(24.0) - m.value_gap + dx, cy, tone.value);
         }
         Trail::Network { locked } => {
-            let round = round_button(t, Rect::new(card_x, top, right - card_x, lay.h));
+            let round = round_button(t, Rect::new(card_x + dx, top, right - card_x, lay.h));
             let (rcx, rcy, rr) = (round.x + round.w / 2.0, round.y + round.h / 2.0, round.w / 2.0);
             c.fill_circle(rcx, rcy, rr, tone.round);
             let (w, h, sw) = (m.dp(ROUND_MARK_W), m.dp(ROUND_MARK_H), m.dp(ROUND_MARK_STROKE));
@@ -1864,7 +1868,7 @@ fn draw_row(c: &mut Canvas, t: &Theme, f: &Fonts, r: &Row, lay: &Layout, top: f3
             }
         }
         Trail::Choice(_) => {
-            let arrows = right - m.dp(UPDOWN_RIGHT);
+            let arrows = right - m.dp(UPDOWN_RIGHT) + dx;
             updown(c, t, arrows, cy, tone.updown);
             lay.draw_value(c, t, f, arrows - m.dp(UPDOWN_W + UPDOWN_VALUE_GAP), cy, tone.value);
         }
@@ -2067,6 +2071,60 @@ fn list_toned_active(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, rows: &[Row
         y += l.h;
     }
     Block { bottom: top + h, rows: rects }
+}
+
+/// How wide, in dp, the action uncovered by sliding a row to the left is.
+pub const SWIPE_ACTION_DP: f32 = 88.0;
+
+/// [`list`] with one row, `shift`, dragged left by that many pixels: its
+/// contents slide with the finger and uncover a red action at the card's
+/// right end. Returns the list and, while any of the action shows, the row
+/// and the part of it uncovered.
+pub fn swipe_list(
+    c: &mut Canvas,
+    t: &Theme,
+    f: &Fonts,
+    top: f32,
+    rows: &[Row],
+    shift: Option<(usize, f32)>,
+    action_label: &str,
+) -> (Block, Option<(usize, Rect)>) {
+    let m = &t.m;
+    let lays: Vec<Layout> = rows.iter().map(|r| layout(c, t, f, r)).collect();
+    let h: f32 = lays.iter().map(|l| l.h).sum();
+    let w = m.w as f32 - m.margin * 2.0;
+    let tone = Tone::page(t);
+    c.fill_round_rect(m.margin, top, w, h, m.card_radius, tone.card);
+    let mut y = top;
+    let mut rects = Vec::new();
+    let mut hit = None;
+    for (i, (r, l)) in rows.iter().zip(&lays).enumerate() {
+        let rect = Rect::new(m.margin, y, w, l.h);
+        rects.push(rect);
+        match shift {
+            Some((idx, dx)) if idx == i && dx > 0.0 => {
+                let aw = m.dp(SWIPE_ACTION_DP).min(w);
+                c.fill_round_rect(m.margin, y, w, l.h, m.card_radius, t.pal.danger);
+                c.text_center(&f.body, action_label, m.margin + w - aw / 2.0, y + l.h / 2.0, m.sub_px, Rgba::rgb(255, 255, 255));
+                let visible = dx.min(aw);
+                hit = Some((idx, Rect::new(m.margin + w - visible, y, visible, l.h)));
+                // Draw the row on a canvas of its own, shifted left and cut
+                // at the card's left edge, then lay it over the red action.
+                let floor = y.floor();
+                let oy = y - floor;
+                let hh = (oy + l.h).ceil() as u32;
+                let mut rowc = Canvas::new(m.w, hh);
+                rowc.fill_round_rect(m.margin - dx, oy, w, l.h, m.card_radius, tone.card);
+                rowc.fill_rect(m.margin - dx, oy, m.card_radius + 1.0, l.h, tone.card);
+                draw_row_at(&mut rowc, t, f, r, l, oy, &tone, -dx);
+                let strip = rowc.crop(m.margin as u32, 0, w.ceil() as u32, hh);
+                c.lay(&strip, m.margin as i32, floor as i32, 1.0);
+            }
+            _ => draw_row(c, t, f, r, l, y, &tone),
+        }
+        y += l.h;
+    }
+    (Block { bottom: top + h, rows: rects }, hit)
 }
 
 /// Account-style card: avatar, name and detail, then optional rows. The

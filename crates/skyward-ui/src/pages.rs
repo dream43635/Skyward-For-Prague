@@ -576,22 +576,14 @@ pub fn modules(cx: &Ctx) -> Frame {
                             if subs[i].is_empty() { row } else { row.subtitle(subs[i].as_str()) }
                         })
                         .collect();
-                    let list = widgets::list(&mut c, t, f, y, &rows);
-                    out.extend(list.rows.iter().enumerate().map(|(i, &rect)| Hit { rect, action: Action::ModulesRoot(i) }));
-                    // A red "delete" sits in the same row, left of the switch. It is
-                    // added after the row's own hit, so a touch there finds it first.
-                    let m = &t.m;
-                    let sw_left = m.w as f32 - m.margin - m.inner - m.switch_w;
                     let delete = l.pick(texts::files::DELETE);
-                    let w = c.text_width(&f.body, delete, m.sub_px);
-                    let bw = w + m.dp(24.0);
-                    for (i, &rect) in list.rows.iter().enumerate() {
-                        if s.module_revealed != Some(i) {
-                            continue;
-                        }
-                        let bx = sw_left - m.value_gap - bw;
-                        c.text_vc(&f.body, delete, bx + (bw - w) / 2.0, rect.y + rect.h / 2.0, m.sub_px, t.pal.danger, None);
-                        out.push(Hit { rect: Rect::new(bx, rect.y, bw, rect.h), action: Action::AskDeleteModule(i) });
+                    let shift = s.module_revealed.filter(|_| s.module_slide > 0.0).map(|i| (i, s.module_slide));
+                    let (list, delete_hit) = widgets::swipe_list(&mut c, t, f, y, &rows, shift, delete);
+                    out.extend(list.rows.iter().enumerate().map(|(i, &rect)| Hit { rect, action: Action::ModulesRoot(i) }));
+                    // The revealed red action is added after the row's own hit,
+                    // so a touch there finds it first.
+                    if let Some((i, rect)) = delete_hit {
+                        out.push(Hit { rect, action: Action::AskDeleteModule(i) });
                     }
                     let mut bottom = list.bottom;
                     if let Some(name) = &s.asking_module {

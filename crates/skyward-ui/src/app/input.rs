@@ -306,14 +306,26 @@ impl App {
                         // over the page lets the choice go, and the page
                         // under the list stays where it is.
                         _ if dy.abs() > slop && self.menu_open() => Drag::Held,
-                        // A root module row swiped left shows its delete button.
-                        _ if dx < -slop && dx.abs() > dy.abs() && matches!(action, Some(Action::ModulesRoot(_))) => {
+                        // A root module row follows a sideways finger, uncovering
+                        // its delete action as it goes left and covering it again
+                        // as it goes right.
+                        _ if dx.abs() > slop && dx.abs() > dy.abs() && matches!(action, Some(Action::ModulesRoot(_))) => {
                             if let Some(Action::ModulesRoot(i)) = action {
-                                self.state.module_revealed = Some(i);
-                                self.state.asking_module = None;
-                                self.refresh();
+                                let start = if self.state.module_revealed == Some(i) { self.state.module_slide } else { 0.0 };
+                                if dx < 0.0 || start > 0.0 {
+                                    let max = m.dp(widgets::SWIPE_ACTION_DP);
+                                    self.module_anim = None;
+                                    self.state.asking_module = None;
+                                    self.state.module_revealed = Some(i);
+                                    self.state.module_slide = (start - dx).clamp(0.0, max);
+                                    self.refresh();
+                                    Drag::SwipeModule { index: i, x0, start }
+                                } else {
+                                    Drag::Press { x: x0, y: y0, action, edge: at_edge, at }
+                                }
+                            } else {
+                                Drag::Press { x: x0, y: y0, action, edge: at_edge, at }
                             }
-                            Drag::Held
                         }
                         // The mark that shows where the editor's view
                         // stands is dragged from where the finger took it.
@@ -385,6 +397,13 @@ impl App {
                     self.drag = Drag::Thumb { grab };
                 }
                 Drag::Caret { field, next, .. } => self.drag = self.drag_caret(field, x, next),
+                Drag::SwipeModule { index, x0, start } => {
+                    let max = m.dp(widgets::SWIPE_ACTION_DP);
+                    self.state.module_revealed = Some(index);
+                    self.state.module_slide = (start - (x - x0)).clamp(0.0, max);
+                    self.dirty = true;
+                    self.drag = Drag::SwipeModule { index, x0, start };
+                }
                 Drag::Waking => self.drag = Drag::Waking,
                 Drag::Held => self.drag = Drag::Held,
                 Drag::Idle => {}
@@ -462,6 +481,17 @@ impl App {
                     }
                 }
                 Drag::Pattern => fx.extend(self.drawn(now)),
+                Drag::SwipeModule { index, .. } => {
+                    let max = m.dp(widgets::SWIPE_ACTION_DP);
+                    let slide = self.state.module_slide;
+                    let target = if slide > max * 0.42 { max } else { 0.0 };
+                    self.module_anim = Some(ModuleAnim {
+                        index,
+                        target,
+                        spring: Spring::new(now, slide - target, 0.0, 0.30),
+                    });
+                    self.dirty = true;
+                }
                 // Let go, the strength slider taps the motor as strongly as
                 // it was left at.
                 Drag::Slider(Slider::Vibration, _) if self.state.vibrate => fx.push(Effect::Haptic),

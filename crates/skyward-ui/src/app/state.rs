@@ -238,6 +238,9 @@ pub struct State {
     pub asking_module: Option<String>,
     /// Index of the root module row swiped left, whose delete button is shown.
     pub module_revealed: Option<usize>,
+    /// How far that row has slid left, in pixels: zero when closed, up to
+    /// the width of the delete action when open.
+    pub module_slide: f32,
     /// A copy or move waiting on what to do with the names taken where it
     /// goes, and those names.
     pub clash: Option<Clash>,
@@ -406,6 +409,7 @@ impl Default for State {
             asking_delete: false,
         asking_module: None,
         module_revealed: None,
+        module_slide: 0.0,
             clash: None,
             job: None,
             relabel: None,

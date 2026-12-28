@@ -807,6 +807,9 @@ enum Drag {
     /// Dragging the mark that shows how far down its text the editor's
     /// view stands, held `grab` below the mark's top.
     Thumb { grab: f32 },
+    /// A root module row following the finger: which row, where the finger
+    /// came down across, and how far the row was already slid at that point.
+    SwipeModule { index: usize, x0: f32, start: f32 },
     /// Moving a field's cursor along its text: the field as the page
     /// showed it when the finger came down, where the finger is across
     /// the page, which way the field has text out of sight past the end
@@ -817,6 +820,13 @@ enum Drag {
     /// A finger that landed just after the panel lit; nothing it does
     /// counts until it lifts.
     Waking,
+}
+
+/// The way a swiped module row settles after the finger leaves it.
+struct ModuleAnim {
+    index: usize,
+    target: f32,
+    spring: Spring,
 }
 
 /// A finger on a key of the on-screen keyboard or of the row above it.
@@ -1404,6 +1414,8 @@ pub struct App {
     /// the decrypt page's grid, is wiped from it.
     pattern_wipe: Option<u64>,
     drag: Drag,
+    /// The module row sliding to where it was let go.
+    module_anim: Option<ModuleAnim>,
     /// The field the finger `drag` follows came down on, as the page
     /// showed its text then.
     field: Option<widgets::TextBox>,
@@ -1559,6 +1571,7 @@ impl App {
             toast: None,
             pattern_wipe: None,
             drag: Drag::Idle,
+            module_anim: None,
             field: None,
             finger: None,
             key_holds: Vec::new(),
@@ -1906,6 +1919,21 @@ impl App {
                 self.scroll_rows(rows - scrolled);
             }
             self.glide = if done { None } else { Some((glide, pitch, rows)) };
+        }
+        // A module row let go settles open or shut.
+        if let Some(anim) = self.module_anim.as_mut() {
+            let (offset, done) = anim.spring.at(now);
+            let (index, target) = (anim.index, anim.target);
+            let limit = self.theme().m.dp(widgets::SWIPE_ACTION_DP);
+            self.state.module_slide = (target + offset).clamp(0.0, limit);
+            self.dirty = true;
+            if done {
+                self.module_anim = None;
+                self.state.module_slide = target;
+                if target == 0.0 && self.state.module_revealed == Some(index) {
+                    self.state.module_revealed = None;
+                }
+            }
         }
         // The power key held on a swipe-to-confirm control slides its knob.
         if let Some((_, Press::Slide { which, track, at })) = self.button {

@@ -112,6 +112,8 @@ impl App {
             Action::ModulesRoot(i) => {
                 if self.state.module_revealed == Some(i) {
                     self.state.module_revealed = None;
+                    self.state.module_slide = 0.0;
+                    self.module_anim = None;
                     self.refresh();
                     return Vec::new();
                 }
@@ -122,6 +124,8 @@ impl App {
             Action::AskDeleteModule(i) => {
                 let view = self.state.modules.as_ref().expect("the page lists modules").as_ref().expect("the modules were read");
                 self.state.module_revealed = None;
+                self.state.module_slide = 0.0;
+                self.module_anim = None;
                 self.state.asking_module = Some(view.root[i].name.clone());
                 self.state.confirm = 0.0;
                 self.refresh();
