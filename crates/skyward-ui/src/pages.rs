@@ -500,22 +500,30 @@ fn short_cn_name(desc: &str) -> Option<String> {
     let clean = desc.replace("\\n", " ").replace('\n', " ");
     let mut out = String::new();
     for ch in clean.chars() {
-        if matches!(ch, '：' | ':' | '。' | '；' | ';' | '！' | '!' | '？' | '?' | '，' | ',') {
+        if matches!(ch, '。' | '！' | '!' | '？' | '?') {
             break;
         }
-        out.push(ch);
+        // Glyphs the fonts have no drawing for would come out as boxes.
+        if ch.is_alphanumeric() || matches!(ch, ' ' | '-' | '_' | '.' | '/' | '+' | '(' | ')' | '（' | '）' | '、' | '，' | ',' | '：' | ':' | '·') {
+            out.push(ch);
+        } else {
+            out.push(' ');
+        }
     }
-    let out = out.trim().trim_matches(|c: char| !c.is_alphanumeric() && !matches!(c, '（' | '(' | '【' | '[')).to_string();
+    let out = out.trim().trim_matches(|c: char| !c.is_alphanumeric() && !matches!(c, '（' | '(')).to_string();
+    let out: String = out.split_whitespace().collect::<Vec<_>>().join(" ");
     if !out.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) {
         return None;
     }
-    let mut cut: String = out.chars().take(14).collect();
-    if out.chars().count() > 14 {
+    // Two lines are allowed, so take the whole first sentence up to a
+    // two-line length before eliding what is left.
+    const TWO_LINES: usize = 28;
+    let mut cut: String = out.chars().take(TWO_LINES).collect();
+    if out.chars().count() > TWO_LINES {
         cut.push('…');
     }
     Some(cut)
 }
-
 pub fn modules(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = long_page(cx);
