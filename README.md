@@ -12,22 +12,22 @@ Skyward 是用 Rust 从零编写的 recovery：解密 data、安装与 OTA 更�
 
 ## 状态
 
-在真机上验证过（OS4.0.6.0.XAACNXM，Android 17，内核 `6.12.69-android16-6-g586bfab1b9c5-abogki536749445-4k`）：
+在真机上验证过（OS4.0.6.0.XAACNXM，OS4.0.7.0.XAACNXM也可以，Android 17，内核 `6.12.69-android16-6-g586bfab1b9c5-abogki536749445-4k`）：
 
 | 功能 | 状态 |
 | --- | --- |
 | 亮屏 / 显示 | 可用 |
-| 触摸（Goodix） | 可用 |
+| 触摸（Goodix / FocalTech） | 可用 |
 | data 解密（锁屏密码） | 可用 |
 | MTP / adb | 可用 |
 | OTG 主机模式 + U 盘（FAT32 / exFAT） | 可用（`devices/prague.d/prague-otg.sh` 开机自启，插上 OTG 自动切 host） |
 | WLAN | 可用（`devices/prague.d/prague-wlan.sh` 开机自启，自动连上保存过的网络） |
 | 自动更新（连上 Wi-Fi 后从本仓库 GitHub Release 下载并刷入） | 可用（v0.1 起，见「自动更新」） |
-| 振动 | 未适配 |
+| 振动 | 可用（v0.2.4已修） |
 | U 盘 NTFS | 不支持（内核未编译 NTFS） |
 
-> 本仓库只含源码与脚本，**不包含**小米原厂镜像（`vendor_boot` 等）和编译好的体积较大的二进制产物。你需要从自己的系统包/手机里取原厂 `vendor_boot.img` 作为基底，见「构建」。
-
+> 红米K90Max官方刷机包详见https://miuiver.com/tag/prague-stable-rom/
+（如刷recovery失败可自行下载当前系统版本的官方卡刷包提取vendor_boot）
 ## 相对 dali 0.6.1 的改动
 
 | 文件 | 改动 |
@@ -39,7 +39,7 @@ Skyward 是用 Rust 从零编写的 recovery：解密 data、安装与 OTA 更�
 | `crates/skyward-ui/src/pages.rs`、`app/frame.rs`、`app/draw.rs`、`widgets.rs` | 关于本机页新增「K90 Max 适配」行，作者行显示为「原作者：Kirk Lin」。 |
 | `crates/skyward-bootimg/src/ramdisk.rs` | 给 unix-only 的导入/函数加 `#[cfg(unix)]`，让 host 版 `skyward-pack` 能在 Windows 上编（Android 侧行为不变）。 |
 | `crates/skyward-programs/Cargo.toml`、`src/lib.rs` | 把 `skyward-omapi` 与 `secure` / `naming` 模块限制到 Android 目标，同上为了 host 端打包器可编译。 |
-| `devices/prague.toml` 的 `[modules].load` 与 `[touch].writes` | 触摸：`xiaomi_touch_prague`、`goodix_core_prague`（会自动带出 scp 等依赖）；`/sys/class/touch/touch_dev/enable_touch_raw = 0`。 |
+| `devices/prague.toml` 的 `[modules].load` 与 `[touch].writes` | 触摸：`xiaomi_touch_prague`、`goodix_core_prague`、`focaltech_touch_prague`（会自动带出 scp 等依赖）；`/sys/class/touch/touch_dev/enable_touch_raw = 0`。 |
 | `devices/prague.d/prague-wlan.sh`、`skyward-prague-wlan.rc` | 新增。照 dali 0.6.1 的 WLAN 脚本适配 MT6653（`wlan_drv_gen4m_6993_6653`），开机拉起 conninfra / WLAN / 校准和 wpa_supplicant。 |
 | `devices/prague.d/prague-otg.sh`、`skyward-prague-otg.rc` | 新增。OTG watcher 开机自启（usb_role `16751000.usb0`），插上 OTG 转接头自动切 host。 |
 | `crates/skyward-info/src/lib.rs` | 新增 `PORT_VERSION = "v0.1"`：本移植版在 UI 里显示的版本（关于本机、设备信息、设置），也是自动更新比较用的版本；上游 `VERSION`（0.6.1）保留给 MTP / 诊断。 |
@@ -144,3 +144,4 @@ fastboot reboot recovery
 - dali（K80 Ultra）的 Skyward 0.6.1 移植：[KohomDon/skyward-dali](https://github.com/KohomDon/skyward-dali)；更早的 0.3.1 移植与真机验证来自 [localhosts-A/skyward](https://github.com/localhosts-A/skyward)。
 - K90 Max (prague) 适配、重编译：Micro_Luobo。
 - 本仓库不包含任何小米/联发科闭源固件；`vendor_boot` 基底请自行从设备或官方 OTA 获取。
+
