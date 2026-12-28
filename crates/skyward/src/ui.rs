@@ -1,6 +1,6 @@
 #[derive(Debug)]
 enum ModuleUpdate {
-    Finished(Vec<(String, String)>),
+    Finished(Vec<(String, String, String)>),
 }
 
 /// Fetch each root module's updateJson in the background, one after another,
@@ -23,7 +23,8 @@ fn start_module_updates(servers: Servers) -> Result<skyward_sys::worker::Worker<
                 if let Ok(mut resp) = agent.get(&url).header("User-Agent", "Skyward").call() {
                     if let Ok(text) = resp.body_mut().read_to_string() {
                         if let Some(ver) = json_version(&text) {
-                            found.push((name, ver));
+                            let desc = json_field(&text, "description").unwrap_or_default();
+                            found.push((name, ver, desc));
                         }
                     }
                 }
@@ -2342,7 +2343,7 @@ impl<'a> Pages<'a> {
             .modules
             .load
             .iter()
-            .map(|name| skyward_ui::app::ModuleRow { name: name.clone(), note: String::new(), on: loaded.contains(name.as_str()), latest: None })
+            .map(|name| skyward_ui::app::ModuleRow { name: name.clone(), note: String::new(), desc: String::new(), on: loaded.contains(name.as_str()), latest: None })
             .collect();
         let mut root = Vec::new();
         let mut root_error = None;
@@ -2355,14 +2356,21 @@ impl<'a> Pages<'a> {
                     }
                     let name = e.file_name().to_string_lossy().into_owned();
                     let mut note = String::new();
+                    let mut desc = String::new();
                     if let Ok(prop) = fs::read_to_string(path.join("module.prop")) {
                         for line in prop.lines() {
                             if let Some(v) = line.strip_prefix("version=") {
                                 note = v.trim().to_string();
                             }
+                            if let Some(v) = line.strip_prefix("description=") {
+                                let v = v.trim();
+                                if has_cjk(v) {
+                                    desc = v.to_string();
+                                }
+                            }
                         }
                     }
-                    root.push(skyward_ui::app::ModuleRow { name, note, on: !path.join("disable").exists(), latest: None });
+                    root.push(skyward_ui::app::ModuleRow { name, note, desc, on: !path.join("disable").exists(), latest: None });
                 }
                 root.sort_by(|a, b| a.name.cmp(&b.name));
             }
@@ -2599,8 +2607,11 @@ impl Pages<'_> {
                     let mut view = self.modules();
                     if let Ok(v) = &mut view {
                         for m in &mut v.root {
-                            if let Some((_, ver)) = found.iter().find(|(n, _)| *n == m.name) {
+                            if let Some((_, ver, desc)) = found.iter().find(|(n, _, _)| *n == m.name) {
                                 m.latest = Some(ver.clone());
+                                if m.desc.is_empty() && has_cjk(desc) {
+                                    m.desc = desc.clone();
+                                }
                             }
                         }
                     }
@@ -3970,8 +3981,19 @@ mod tests {
 
 /// The string under "version" in a small update JSON, read without a JSON crate.
 fn json_version(text: &str) -> Option<String> {
-    let i = text.find("\"version\"")?;
-    let rest = &text[i + 9..];
+    json_field(text, "version")
+}
+
+/// Whether `s` holds a CJK ideograph, the mark of a Chinese description.
+fn has_cjk(s: &str) -> bool {
+    s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+}
+
+/// The string value of the first `key` field in a small JSON text.
+fn json_field(text: &str, key: &str) -> Option<String> {
+    let pat = format!("\"{key}\"");
+    let i = text.find(&pat)?;
+    let rest = &text[i + pat.len()..];
     let c = rest.find(':')?;
     let rest = &rest[c + 1..];
     let q = rest.find('"')?;

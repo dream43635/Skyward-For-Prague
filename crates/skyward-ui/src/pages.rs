@@ -531,6 +531,17 @@ pub fn modules(cx: &Ctx) -> Frame {
                             _ => m.note.clone(),
                         })
                         .collect();
+                    // A Chinese description, where one was found, goes in front of the version.
+                    let subs: Vec<String> = view
+                        .root
+                        .iter()
+                        .zip(subs)
+                        .map(|(m, ver)| match (m.desc.is_empty(), ver.is_empty()) {
+                            (true, _) => ver,
+                            (false, true) => m.desc.clone(),
+                            (false, false) => format!("{} | {}", m.desc, ver),
+                        })
+                        .collect();
                     let rows: Vec<Row> = view
                         .root
                         .iter()

@@ -12,6 +12,8 @@ pub struct ModuleRow {
     pub on: bool,
     /// The newest version the module's update JSON names, once fetched.
     pub latest: Option<String>,
+    /// A Chinese description from module.prop or the update JSON, when one is there.
+    pub desc: String,
 }
 
 /// What the modules page shows: the kernel modules loaded at start, and
