@@ -695,6 +695,15 @@ impl App {
             out.lay(&menu.canvas, menu.at.0, menu.at.1, 1.0);
             shine(out, Group::Menu);
         }
+        // A chosen picture sits under the page: let it show through the
+        // flat page and card colours without touching text, icons or the
+        // antialiased edges between them. The About page keeps its own
+        // animated field.
+        if frame.hero.is_none()
+            && let Some(picture) = &self.state.background
+        {
+            picture.composite(out, t.dark, t.pal.bg, t.pal.card);
+        }
     }
 
     /// Where a page sliding in over the page left, or the page left

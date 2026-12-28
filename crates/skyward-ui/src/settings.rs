@@ -44,6 +44,9 @@ pub struct Settings {
     /// names none, as fastboot's does.
     pub spoken: Option<String>,
     pub dark: bool,
+    /// The file name of the chosen backdrop; none for the plain colours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
     /// The screen's brightness, as a share of the panel's normal maximum:
     /// the light itself, wherever the slider's scale has it.
     pub brightness: f32,
@@ -154,6 +157,7 @@ impl Settings {
             language: state.language_chosen.then(|| state.lang.tag().to_string()),
             spoken: Some(state.lang.tag().to_string()),
             dark: state.dark,
+            background: state.background_name.clone(),
             brightness: state.brightness,
             screen_off: SCREEN_OFF[state.screen_off].map_or(0, |ms| ms / 1000),
             follow_system_time_zone: state.follow_system_zone,
@@ -211,6 +215,7 @@ impl Settings {
             state.language_chosen = true;
         }
         state.dark = self.dark;
+        state.background_name = self.background.as_deref().filter(|name| !name.is_empty()).map(str::to_string);
         if (0.0..=1.0).contains(&self.brightness) {
             state.brightness = self.brightness;
         }

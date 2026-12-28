@@ -1836,6 +1836,14 @@ impl<'a> Pages<'a> {
             }
         };
         app.take_settings(kept.held(), named);
+        let (width, height) = app.screen_size();
+        match crate::background::load(width, height) {
+            Ok(picture) => app.restore_background(picture),
+            Err(e) => {
+                let _ = skyward_sys::kmsg(&format!("stored backdrop could not be loaded: {e:#}"));
+                app.restore_background(None);
+            }
+        }
         // The key the screen lock lets in is kept where the settings keep
         // remembering, before the data partition opens.
         skyward_crypto::data::REMEMBER
@@ -3809,6 +3817,17 @@ impl Pages<'_> {
                     }
                 }
                 self.app.set_modules(self.modules());
+            }
+            Effect::SetBackground(path) => {
+                let (width, height) = self.app.screen_size();
+                let outcome = crate::background::install(Path::new(&path), width, height)
+                    .map(|(name, picture)| Some((name, picture)))
+                    .map_err(|e| format!("{e:#}"));
+                self.app.background_done(outcome, now);
+            }
+            Effect::ClearBackground => {
+                let outcome = crate::background::clear().map(|()| None).map_err(|e| format!("{e:#}"));
+                self.app.background_done(outcome, now);
             }
             Effect::EnterRecovery => self.enter_recovery()?,
             Effect::CheckModuleUpdates => {

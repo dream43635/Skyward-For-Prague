@@ -1,6 +1,8 @@
 //! What the pages show and the user changes, all in one place.
 
 use super::*;
+use crate::background::Background;
+use std::sync::Arc;
 
 /// Something the recovery started without, as it could not be opened or
 /// read: the pages come up all the same, and the home page tells of it.
@@ -26,6 +28,11 @@ pub struct State {
     /// start, where otherwise it is the one the system names.
     pub language_chosen: bool,
     pub dark: bool,
+    /// The name of the picture chosen as the backdrop, as the file was
+    /// named when it was chosen; none for the plain theme colours.
+    pub background_name: Option<String>,
+    /// The decoded, screen-sized backdrop while a picture is chosen.
+    pub background: Option<Arc<Background>>,
     /// The calculator's display, expression and pending operation.
     pub calculator: Calculator,
     /// The clock page's tab: 0 clock, 1 countdown, 2 stopwatch.
@@ -320,6 +327,8 @@ impl Default for State {
             lang: Lang::Hans,
             language_chosen: false,
             dark: false,
+            background_name: None,
+            background: None,
             calculator: Calculator::default(),
             clock_tab: 0,
             unix: 0,

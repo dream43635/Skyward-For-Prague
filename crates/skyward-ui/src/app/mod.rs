@@ -3,6 +3,7 @@
 //! page's own types, methods and tests are in the module named for it.
 
 use crate::canvas::{Canvas, Run};
+use crate::background::Background;
 use crate::charge;
 use crate::color::Rgba;
 use crate::editor::{self, EditAct, EditKey, EditPart, Editor, Under};
@@ -322,6 +323,10 @@ pub enum Action {
     AskUninstallApp(usize),
     /// Show or hide the system applications in the list.
     AppsSystem,
+    /// Use the image file the file page shows as the pages' backdrop.
+    SetBackground,
+    /// Go back to the theme's plain colours.
+    ClearBackground,
     /// A swipe-to-confirm track; dragging the knob to the far end confirms.
     Confirm(Confirm),
     /// The pattern grid on the unlock page.
@@ -624,6 +629,11 @@ pub enum Effect {
     /// Delete a third-party application's installation directories and its
     /// data directories.
     UninstallApp { package: String },
+    /// Decode, crop and store this image as the pages' backdrop, telling how
+    /// it went with [`App::background_done`].
+    SetBackground(String),
+    /// Forget the stored backdrop and go back to the theme's colours.
+    ClearBackground,
     /// Read what the boot control holds of the slots, telling it with
     /// [`App::set_boot_slots`].
     ReadSlots,
@@ -2024,6 +2034,49 @@ impl App {
             self.state.lang = lang;
         }
         self.refresh();
+    }
+
+    /// The panel's pixel size, which a chosen backdrop is cropped to fill.
+    pub fn screen_size(&self) -> (u32, u32) {
+        (self.w, self.h)
+    }
+
+    /// Put back the stored backdrop read before the first frame; none
+    /// clears the selection, so a missing or unreadable picture falls back
+    /// to the plain theme instead of promising one that is not there.
+    pub fn restore_background(&mut self, picture: Option<Background>) {
+        match picture {
+            Some(picture) => self.state.background = Some(std::sync::Arc::new(picture)),
+            None => {
+                self.state.background = None;
+                self.state.background_name = None;
+            }
+        }
+    }
+
+    /// The runtime finished choosing or clearing the backdrop.
+    pub fn background_done(&mut self, outcome: Result<Option<(String, Background)>, String>, now: u64) {
+        let l = self.state.lang;
+        match outcome {
+            Ok(Some((name, picture))) => {
+                self.state.background_name = Some(name.clone());
+                self.state.background = Some(std::sync::Arc::new(picture));
+                let text = l.among(format!("已设置背景：{name}"), format!("已設定背景：{name}"), format!("Backdrop set: {name}"));
+                self.report(&text, now);
+                self.refresh();
+            }
+            Ok(None) => {
+                self.state.background = None;
+                self.state.background_name = None;
+                let text = l.among("已恢复默认背景".to_string(), "已還原預設背景".to_string(), "Backdrop cleared".to_string());
+                self.report(&text, now);
+                self.refresh();
+            }
+            Err(why) => {
+                let text = l.among(format!("背景设置失败：{why}"), format!("背景設定失敗：{why}"), format!("Could not set backdrop: {why}"));
+                self.report(&text, now);
+            }
+        }
     }
 
     /// The page's readings changed (battery, storage): render it again.

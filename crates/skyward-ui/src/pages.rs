@@ -393,7 +393,23 @@ pub fn settings(cx: &Ctx) -> Frame {
     if let Some(r) = vibration.below {
         out.push(Hit { rect: r, action: Action::Toggle(Switch::Vibrate) });
     }
-    y = widgets::section(&mut c, t, f, vibration.bottom, l.pick(texts::settings::GENERAL));
+    y = widgets::section(&mut c, t, f, vibration.bottom, l.among("外观", "外觀", "Appearance"));
+    let default_picture = l.among("默认背景", "預設背景", "Default backdrop");
+    let shown_picture = s.background_name.as_deref().unwrap_or(default_picture);
+    let mut look_rows = vec![
+        Row::new(l.among("自定义背景", "自訂背景", "Custom backdrop"))
+            .icon(BLUE, Icon::Phone)
+            .subtitle(l.among("从文件管理选择 PNG、JPG、WebP 等图片", "從檔案管理選擇 PNG、JPG、WebP 等圖片", "Choose a PNG, JPG, WebP or other picture in Files"))
+            .trail(Trail::Value(shown_picture)),
+    ];
+    let mut look_acts = vec![Action::Open(Screen::Files)];
+    if s.background_name.is_some() {
+        look_rows.push(Row::new(l.among("清除背景", "清除背景", "Clear backdrop")).tint(t.pal.danger));
+        look_acts.push(Action::ClearBackground);
+    }
+    let look = widgets::list(&mut c, t, f, y, &look_rows);
+    out.extend(hits(&look.rows, &look_acts));
+    y = widgets::section(&mut c, t, f, look.bottom + t.m.card_gap, l.pick(texts::settings::GENERAL));
     let general = widgets::list(&mut c, t, f, y, &[
         Row::new(l.pick(texts::page::LANGUAGE)).icon(BLUE, Icon::Globe).trail(Trail::Value(l.name())),
         Row::new(l.pick(texts::page::TIME_ZONE)).icon(ORANGE, Icon::Clock).trail(Trail::Value(s.zone_name())),
@@ -3814,6 +3830,10 @@ pub fn file_info(cx: &Ctx) -> Frame {
     if e.kind == FileKind::File {
         rows.push(Row::new(l.pick(texts::files::EDIT)));
         acts.push(Action::EditEntry);
+        if is_picture_name(&e.name) {
+            rows.push(Row::new(l.among("设为背景", "設為背景", "Use as backdrop")));
+            acts.push(Action::SetBackground);
+        }
     }
     rows.extend([Row::new(l.pick(texts::files::COPY)), Row::new(l.pick(texts::files::MOVE_TO)), Row::new(l.pick(texts::files::RENAME))]);
     acts.extend([Action::PickEntry(FileOp::Copy), Action::PickEntry(FileOp::Move), Action::RenameEntry]);
@@ -3841,6 +3861,14 @@ pub fn file_info(cx: &Ctx) -> Frame {
     }
     let title = l.pick(if folder { texts::files::FOLDER_INFO } else { texts::files::FILE_INFO });
     Frame::new(t, fit(c, t, bottom), out, title, top)
+}
+
+/// A still image the runtime can decode as a backdrop. The extension picks
+/// the candidates; the decoder still checks the file itself.
+fn is_picture_name(name: &str) -> bool {
+    Path::new(name).extension().is_some_and(|ext| {
+        ["png", "jpg", "jpeg", "webp", "gif", "bmp"].iter().any(|known| ext.eq_ignore_ascii_case(known))
+    })
 }
 
 /// The permission bits of the entry the file page shows, a switch each that
