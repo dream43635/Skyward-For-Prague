@@ -1427,6 +1427,9 @@ pub struct App {
     /// it, each with its own key, in the order they came down.
     key_holds: Vec<KeyHold>,
     tracker: Tracker,
+    /// Recent sideways positions of a module row drag, for how fast it
+    /// was moving when the finger lifted.
+    swipe_tracker: Tracker,
     /// The page gliding on after a flick.
     fling: Option<Fling>,
     /// A terminal's screen or the editor's text gliding on after a flick:
@@ -1576,6 +1579,7 @@ impl App {
             finger: None,
             key_holds: Vec::new(),
             tracker: Tracker::default(),
+            swipe_tracker: Tracker::default(),
             fling: None,
             glide: None,
             pull: 0.0,

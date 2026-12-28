@@ -317,9 +317,14 @@ impl App {
                                     self.module_anim = None;
                                     self.state.asking_module = None;
                                     self.state.module_revealed = Some(i);
-                                    self.state.module_slide = (start - dx).clamp(0.0, max);
+                                    self.state.module_slide = start.clamp(0.0, max);
+                                    // The row starts from where it stood when the
+                                    // finger crossed the slop, not from the press:
+                                    // there is no jump at the start of the drag.
+                                    self.swipe_tracker.clear();
+                                    self.swipe_tracker.add(now, x);
                                     self.refresh();
-                                    Drag::SwipeModule { index: i, x0, start }
+                                    Drag::SwipeModule { index: i, x0: x, start }
                                 } else {
                                     Drag::Press { x: x0, y: y0, action, edge: at_edge, at }
                                 }
@@ -399,6 +404,7 @@ impl App {
                 Drag::Caret { field, next, .. } => self.drag = self.drag_caret(field, x, next),
                 Drag::SwipeModule { index, x0, start } => {
                     let max = m.dp(widgets::SWIPE_ACTION_DP);
+                    self.swipe_tracker.add(now, x);
                     self.state.module_revealed = Some(index);
                     self.state.module_slide = (start - (x - x0)).clamp(0.0, max);
                     self.dirty = true;
@@ -484,7 +490,18 @@ impl App {
                 Drag::SwipeModule { index, .. } => {
                     let max = m.dp(widgets::SWIPE_ACTION_DP);
                     let slide = self.state.module_slide;
-                    let target = if slide > max * 0.42 { max } else { 0.0 };
+                    // A quick flick decides by its direction; a slow drag
+                    // decides by how far it got.
+                    let speed = -self.swipe_tracker.velocity(now);
+                    let target = if speed > m.dp(50.0) {
+                        max
+                    } else if speed < -m.dp(50.0) {
+                        0.0
+                    } else if slide > max * 0.42 {
+                        max
+                    } else {
+                        0.0
+                    };
                     self.module_anim = Some(ModuleAnim {
                         index,
                         target,
