@@ -47,6 +47,10 @@ pub struct Settings {
     /// The file name of the chosen backdrop; none for the plain colours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The file name of the chosen startup animation; none for the built-in
+    /// splash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub splash: Option<String>,
     /// The screen's brightness, as a share of the panel's normal maximum:
     /// the light itself, wherever the slider's scale has it.
     pub brightness: f32,
@@ -158,6 +162,7 @@ impl Settings {
             spoken: Some(state.lang.tag().to_string()),
             dark: state.dark,
             background: state.background_name.clone(),
+            splash: state.splash_name.clone(),
             brightness: state.brightness,
             screen_off: SCREEN_OFF[state.screen_off].map_or(0, |ms| ms / 1000),
             follow_system_time_zone: state.follow_system_zone,
@@ -216,6 +221,7 @@ impl Settings {
         }
         state.dark = self.dark;
         state.background_name = self.background.as_deref().filter(|name| !name.is_empty()).map(str::to_string);
+        state.splash_name = self.splash.as_deref().filter(|name| !name.is_empty()).map(str::to_string);
         if (0.0..=1.0).contains(&self.brightness) {
             state.brightness = self.brightness;
         }

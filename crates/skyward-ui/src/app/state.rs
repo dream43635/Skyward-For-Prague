@@ -31,6 +31,9 @@ pub struct State {
     /// The name of the picture chosen as the backdrop, as the file was
     /// named when it was chosen; none for the plain theme colours.
     pub background_name: Option<String>,
+    /// The name of the picture or animation chosen for startup; none for
+    /// the built-in Skyward splash.
+    pub splash_name: Option<String>,
     /// The decoded, screen-sized backdrop while a picture is chosen.
     pub background: Option<Arc<Background>>,
     /// The calculator's display, expression and pending operation.
@@ -328,6 +331,7 @@ impl Default for State {
             language_chosen: false,
             dark: false,
             background_name: None,
+            splash_name: None,
             background: None,
             calculator: Calculator::default(),
             clock_tab: 0,

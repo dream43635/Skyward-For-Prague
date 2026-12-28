@@ -327,6 +327,11 @@ pub enum Action {
     SetBackground,
     /// Go back to the theme's plain colours.
     ClearBackground,
+    /// Use the picture or animation file the file page shows as the splash
+    /// played while recovery starts.
+    SetSplash,
+    /// Go back to the built-in Skyward splash.
+    ClearSplash,
     /// A swipe-to-confirm track; dragging the knob to the far end confirms.
     Confirm(Confirm),
     /// The pattern grid on the unlock page.
@@ -634,6 +639,12 @@ pub enum Effect {
     SetBackground(String),
     /// Forget the stored backdrop and go back to the theme's colours.
     ClearBackground,
+    /// Prepare and store this picture or animation as the startup splash,
+    /// telling how it went with [`App::splash_done`].
+    SetSplash(String),
+    /// Forget the custom startup animation and go back to the built-in
+    /// splash.
+    ClearSplash,
     /// Read what the boot control holds of the slots, telling it with
     /// [`App::set_boot_slots`].
     ReadSlots,
@@ -2074,6 +2085,30 @@ impl App {
             }
             Err(why) => {
                 let text = l.among(format!("背景设置失败：{why}"), format!("背景設定失敗：{why}"), format!("Could not set backdrop: {why}"));
+                self.report(&text, now);
+            }
+        }
+    }
+
+    /// The runtime finished preparing or clearing the custom startup
+    /// animation.
+    pub fn splash_done(&mut self, outcome: Result<Option<String>, String>, now: u64) {
+        let l = self.state.lang;
+        match outcome {
+            Ok(Some(name)) => {
+                self.state.splash_name = Some(name.clone());
+                let text = l.among(format!("已设置开屏动画：{name}"), format!("已設定開機動畫：{name}"), format!("Startup animation set: {name}"));
+                self.report(&text, now);
+                self.refresh();
+            }
+            Ok(None) => {
+                self.state.splash_name = None;
+                let text = l.among("已恢复默认开屏动画".to_string(), "已還原預設開機動畫".to_string(), "Default startup animation restored".to_string());
+                self.report(&text, now);
+                self.refresh();
+            }
+            Err(why) => {
+                let text = l.among(format!("开屏动画设置失败：{why}"), format!("開機動畫設定失敗：{why}"), format!("Could not set startup animation: {why}"));
                 self.report(&text, now);
             }
         }

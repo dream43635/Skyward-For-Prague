@@ -304,6 +304,8 @@ impl App {
             }
             Action::SetBackground => return vec![Effect::SetBackground(self.entry_path())],
             Action::ClearBackground => return vec![Effect::ClearBackground],
+            Action::SetSplash => return vec![Effect::SetSplash(self.entry_path())],
+            Action::ClearSplash => return vec![Effect::ClearSplash],
             Action::SaveText | Action::LeaveEditor { save: true } => {
                 self.leaving_saved = action != Action::SaveText;
                 let ed = self.state.editor.as_ref().expect("the editor page shows a file");

@@ -407,6 +407,19 @@ pub fn settings(cx: &Ctx) -> Frame {
         look_rows.push(Row::new(l.among("清除背景", "清除背景", "Clear backdrop")).tint(t.pal.danger));
         look_acts.push(Action::ClearBackground);
     }
+    let default_splash = l.among("默认动画", "預設動畫", "Default animation");
+    let shown_splash = s.splash_name.as_deref().unwrap_or(default_splash);
+    look_rows.push(
+        Row::new(l.among("自定义开屏动画", "自訂開機動畫", "Custom startup animation"))
+            .icon(PURPLE, Icon::Power)
+            .subtitle(l.among("从文件管理选择 GIF、WebP 动图或图片", "從檔案管理選擇 GIF、WebP 動圖或圖片", "Choose a GIF, WebP or picture in Files"))
+            .trail(Trail::Value(shown_splash)),
+    );
+    look_acts.push(Action::Open(Screen::Files));
+    if s.splash_name.is_some() {
+        look_rows.push(Row::new(l.among("恢复默认开屏动画", "還原預設開機動畫", "Restore default startup animation")).tint(t.pal.danger));
+        look_acts.push(Action::ClearSplash);
+    }
     let look = widgets::list(&mut c, t, f, y, &look_rows);
     out.extend(hits(&look.rows, &look_acts));
     y = widgets::section(&mut c, t, f, look.bottom + t.m.card_gap, l.pick(texts::settings::GENERAL));
@@ -3833,6 +3846,8 @@ pub fn file_info(cx: &Ctx) -> Frame {
         if is_picture_name(&e.name) {
             rows.push(Row::new(l.among("设为背景", "設為背景", "Use as backdrop")));
             acts.push(Action::SetBackground);
+            rows.push(Row::new(l.among("设为开屏动画", "設為開機動畫", "Use as startup animation")));
+            acts.push(Action::SetSplash);
         }
     }
     rows.extend([Row::new(l.pick(texts::files::COPY)), Row::new(l.pick(texts::files::MOVE_TO)), Row::new(l.pick(texts::files::RENAME))]);

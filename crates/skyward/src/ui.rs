@@ -1760,10 +1760,13 @@ impl<'a> Pages<'a> {
             surface.present(&Canvas::new(w, h))?;
             surface.settle()?;
         }
-        // The startup screen: the K20 Pro Skyward splash, shown while the
-        // rest of recovery comes up, in the pages' dark or light mode.
+        // The startup screen: a chosen animation, or the K20 Pro Skyward
+        // splash in the pages' dark or light mode, shown while the rest of
+        // recovery comes up.
         let dark = kept.held().is_some_and(|s| s.dark);
-        if let Some(splash) = skyward_ui::splash::startup(w, h, dark) {
+        let custom_splash = kept.held().is_some_and(|s| s.splash.is_some());
+        let builtin_splash = skyward_ui::splash::startup(w, h, dark);
+        if custom_splash || builtin_splash.is_some() {
             // The page's own backlight is only raised once the first page is
             // on screen; light the panel for the splash at the brightness the
             // settings keep (the pages' own default with no settings yet), so
@@ -1773,8 +1776,21 @@ impl<'a> Pages<'a> {
                 let brightness = kept.held().map_or(skyward_ui::app::START_BRIGHTNESS, |s| s.brightness);
                 light.show(Some(brightness))?;
             }
-            surface.present(&splash)?;
-            std::thread::sleep(std::time::Duration::from_millis(1800));
+            let mut played = false;
+            if custom_splash {
+                match crate::splash::play(&mut surface, w, h) {
+                    Ok(shown) => played = shown,
+                    Err(e) => {
+                        let _ = skyward_sys::kmsg(&format!("custom startup animation could not play: {e:#}"));
+                    }
+                }
+            }
+            if !played {
+                if let Some(splash) = builtin_splash.as_ref() {
+                    surface.present(splash)?;
+                    std::thread::sleep(std::time::Duration::from_millis(1800));
+                }
+            }
         }
         eprintln!("display {}", surface.describe());
         let inputs = Inputs::open(w, h, cfg.touch.writes.clone())?;
@@ -3828,6 +3844,17 @@ impl Pages<'_> {
             Effect::ClearBackground => {
                 let outcome = crate::background::clear().map(|()| None).map_err(|e| format!("{e:#}"));
                 self.app.background_done(outcome, now);
+            }
+            Effect::SetSplash(path) => {
+                let (width, height) = self.app.screen_size();
+                let outcome = crate::splash::install(Path::new(&path), width, height)
+                    .map(Some)
+                    .map_err(|e| format!("{e:#}"));
+                self.app.splash_done(outcome, now);
+            }
+            Effect::ClearSplash => {
+                let outcome = crate::splash::clear().map(|()| None).map_err(|e| format!("{e:#}"));
+                self.app.splash_done(outcome, now);
             }
             Effect::EnterRecovery => self.enter_recovery()?,
             Effect::CheckModuleUpdates => {
