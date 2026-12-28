@@ -517,7 +517,7 @@ fn short_cn_name(desc: &str) -> Option<String> {
     }
     // Two lines are allowed, so take the whole first sentence up to a
     // two-line length before eliding what is left.
-    const TWO_LINES: usize = 28;
+    const TWO_LINES: usize = 42;
     let mut cut: String = out.chars().take(TWO_LINES).collect();
     if out.chars().count() > TWO_LINES {
         cut.push('…');
