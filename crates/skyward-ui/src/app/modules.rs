@@ -10,6 +10,8 @@ pub struct ModuleRow {
     pub name: String,
     pub note: String,
     pub on: bool,
+    /// The newest version the module's update JSON names, once fetched.
+    pub latest: Option<String>,
 }
 
 /// What the modules page shows: the kernel modules loaded at start, and

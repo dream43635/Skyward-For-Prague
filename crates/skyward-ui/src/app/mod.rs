@@ -307,6 +307,8 @@ pub enum Action {
     ModulesKernel(usize),
     /// Switch the root module the page lists at this place on or off.
     ModulesRoot(usize),
+    /// Check the root modules' update JSONs online.
+    CheckModuleUpdates,
     /// Ask to delete a root module from the modules page.
     AskDeleteModule(usize),
     /// A swipe-to-confirm track; dragging the knob to the far end confirms.
@@ -599,6 +601,8 @@ pub enum Effect {
     /// Read the kernel modules and the root modules for the modules page,
     /// telling them with [`App::set_modules`].
     ReadModules,
+    /// Fetch each root module's update JSON and read its newest version.
+    CheckModuleUpdates,
     /// Load a kernel module, or unload it.
     KernelModule { name: String, on: bool },
     /// Enable a root module, or disable it.

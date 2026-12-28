@@ -120,6 +120,7 @@ impl App {
                 self.state.confirm = 0.0;
                 self.refresh();
             }
+            Action::CheckModuleUpdates => return vec![Effect::CheckModuleUpdates],
             Action::RebootTarget(i) => {
                 self.state.reboot = i;
                 // What emergency download does stands above its control,

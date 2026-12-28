@@ -523,12 +523,21 @@ pub fn modules(cx: &Ctx) -> Frame {
                     widgets::list(&mut c, t, f, y, &[Row::new(l.among("没有 Root 模块", "沒有 Root 模組", "No root modules")).trail(Trail::None)]).bottom
                 }
                 None => {
+                    let subs: Vec<String> = view
+                        .root
+                        .iter()
+                        .map(|m| match &m.latest {
+                            Some(v) if v != &m.note => format!("{} → {}", m.note, v),
+                            _ => m.note.clone(),
+                        })
+                        .collect();
                     let rows: Vec<Row> = view
                         .root
                         .iter()
-                        .map(|m| {
+                        .enumerate()
+                        .map(|(i, m)| {
                             let row = Row::new(&m.name).trail(Trail::Switch(m.on));
-                            if m.note.is_empty() { row } else { row.subtitle(m.note.as_str()) }
+                            if subs[i].is_empty() { row } else { row.subtitle(subs[i].as_str()) }
                         })
                         .collect();
                     let list = widgets::list(&mut c, t, f, y, &rows);
@@ -552,6 +561,15 @@ pub fn modules(cx: &Ctx) -> Frame {
                         out.push(Hit { rect: track, action: Action::Confirm(Confirm::DeleteModule) });
                         bottom = track.y + track.h;
                     }
+                    let by = bottom + t.m.dp(16.0);
+                    let bwid = t.m.w as f32 - t.m.margin * 2.0;
+                    let bh = t.m.dp(54.0);
+                    c.fill_round_rect(t.m.margin, by, bwid, bh, bh * 0.3, t.pal.accent);
+                    let label = l.among("联网检查更新", "聯網檢查更新", "Check for updates");
+                    let px = c.fitting(&f.body, label, t.m.dp(22.0), bwid * 0.8);
+                    c.text_center(&f.body, label, t.m.margin + bwid / 2.0, by + bh / 2.0, px, Rgba::rgb(0xff, 0xff, 0xff));
+                    out.push(Hit { rect: Rect::new(t.m.margin, by, bwid, bh), action: Action::CheckModuleUpdates });
+                    bottom = by + bh;
                     bottom
                 }
             };

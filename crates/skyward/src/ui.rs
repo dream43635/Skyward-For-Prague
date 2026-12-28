@@ -2300,7 +2300,7 @@ impl<'a> Pages<'a> {
             .modules
             .load
             .iter()
-            .map(|name| skyward_ui::app::ModuleRow { name: name.clone(), note: String::new(), on: loaded.contains(name.as_str()) })
+            .map(|name| skyward_ui::app::ModuleRow { name: name.clone(), note: String::new(), on: loaded.contains(name.as_str()), latest: None })
             .collect();
         let mut root = Vec::new();
         let mut root_error = None;
@@ -2320,7 +2320,7 @@ impl<'a> Pages<'a> {
                             }
                         }
                     }
-                    root.push(skyward_ui::app::ModuleRow { name, note, on: !path.join("disable").exists() });
+                    root.push(skyward_ui::app::ModuleRow { name, note, on: !path.join("disable").exists(), latest: None });
                 }
                 root.sort_by(|a, b| a.name.cmp(&b.name));
             }
@@ -3420,6 +3420,26 @@ impl Pages<'_> {
                 self.app.set_modules(self.modules());
             }
             Effect::EnterRecovery => self.enter_recovery()?,
+            Effect::CheckModuleUpdates => {
+                let mut view = self.modules();
+                if let Ok(v) = &mut view {
+                    let agent = skyward_net::http::agent(self.servers.clone(), self.proxied().as_ref());
+                    for m in &mut v.root {
+                        let prop = fs::read_to_string(Path::new("/data/adb/modules").join(&m.name).join("module.prop")).unwrap_or_default();
+                        let url = prop.lines().find_map(|l| l.strip_prefix("updateJson=")).map(|s| s.trim().to_string());
+                        if let Some(url) = url {
+                            if let Ok(mut resp) = agent.get(&url).header("User-Agent", "Skyward").call() {
+                                if let Ok(text) = resp.body_mut().read_to_string() {
+                                    if let Some(ver) = json_version(&text) {
+                                        m.latest = Some(ver);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                self.app.set_modules(view);
+            }
             Effect::FileTransfer(on) => self.file_transfer(on, now)?,
             Effect::Adb(on) => self.adb(on, now)?,
             Effect::RememberData(on) => {
@@ -3893,4 +3913,16 @@ mod tests {
         assert_eq!(names_in(&one), ["device.txt", "kernel.log"], "only what is chosen, with the phone's details");
         fs::remove_dir_all(&into).unwrap();
     }
+}
+
+/// The string under "version" in a small update JSON, read without a JSON crate.
+fn json_version(text: &str) -> Option<String> {
+    let i = text.find("\"version\"")?;
+    let rest = &text[i + 9..];
+    let c = rest.find(':')?;
+    let rest = &rest[c + 1..];
+    let q = rest.find('"')?;
+    let rest = &rest[q + 1..];
+    let e = rest.find('"')?;
+    Some(rest[..e].to_string())
 }
