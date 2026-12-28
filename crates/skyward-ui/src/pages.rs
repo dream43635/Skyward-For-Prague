@@ -625,13 +625,14 @@ pub fn clock(cx: &Ctx) -> Frame {
             out.push(Hit { rect: Rect::new(x, y, pw, ph), action: Action::ClockCountdownSet(*secs) });
         }
         let ay = y + ph + t.m.dp(10.0);
-        let adjust: [(&str, i64); 4] = [("-1m", -60), ("-1s", -1), ("+1s", 1), ("+1m", 60)];
+        let adjust: [(&str, i64); 6] = [("-1h", -3600), ("-1m", -60), ("-1s", -1), ("+1s", 1), ("+1m", 60), ("+1h", 3600)];
+        let aw = (w - margin * 2.0 - pg * 5.0) / 6.0;
         for (i, (name, delta)) in adjust.iter().enumerate() {
-            let x = margin + i as f32 * (pw + pg);
-            c.fill_round_rect(x, ay, pw, ph, ph * 0.5, t.pal.card);
-            let px = c.fitting(&f.body, name, t.m.dp(20.0), pw * 0.8);
-            c.text_center(&f.body, name, x + pw / 2.0, ay + ph / 2.0, px, t.pal.text);
-            out.push(Hit { rect: Rect::new(x, ay, pw, ph), action: Action::ClockCountdownAdjust(*delta) });
+            let x = margin + i as f32 * (aw + pg);
+            c.fill_round_rect(x, ay, aw, ph, ph * 0.5, t.pal.card);
+            let px = c.fitting(&f.body, name, t.m.dp(20.0), aw * 0.8);
+            c.text_center(&f.body, name, x + aw / 2.0, ay + ph / 2.0, px, t.pal.text);
+            out.push(Hit { rect: Rect::new(x, ay, aw, ph), action: Action::ClockCountdownAdjust(*delta) });
         }
         y = ay + ph + t.m.dp(20.0);
     }
