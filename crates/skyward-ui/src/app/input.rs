@@ -306,6 +306,15 @@ impl App {
                         // over the page lets the choice go, and the page
                         // under the list stays where it is.
                         _ if dy.abs() > slop && self.menu_open() => Drag::Held,
+                        // A root module row swiped left shows its delete button.
+                        _ if dx < -slop && dx.abs() > dy.abs() && matches!(action, Some(Action::ModulesRoot(_))) => {
+                            if let Some(Action::ModulesRoot(i)) = action {
+                                self.state.module_revealed = Some(i);
+                                self.state.asking_module = None;
+                                self.refresh();
+                            }
+                            Drag::Held
+                        }
                         // The mark that shows where the editor's view
                         // stands is dragged from where the finger took it.
                         _ if dy.abs() > slop && action == Some(Action::Edit(EditPart::Thumb)) => {

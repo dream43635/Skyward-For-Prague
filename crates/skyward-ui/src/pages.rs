@@ -586,6 +586,9 @@ pub fn modules(cx: &Ctx) -> Frame {
                     let w = c.text_width(&f.body, delete, m.sub_px);
                     let bw = w + m.dp(24.0);
                     for (i, &rect) in list.rows.iter().enumerate() {
+                        if s.module_revealed != Some(i) {
+                            continue;
+                        }
                         let bx = sw_left - m.value_gap - bw;
                         c.text_vc(&f.body, delete, bx + (bw - w) / 2.0, rect.y + rect.h / 2.0, m.sub_px, t.pal.danger, None);
                         out.push(Hit { rect: Rect::new(bx, rect.y, bw, rect.h), action: Action::AskDeleteModule(i) });

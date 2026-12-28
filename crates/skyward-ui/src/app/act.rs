@@ -110,12 +110,18 @@ impl App {
                 return vec![Effect::KernelModule { name: row.name.clone(), on: !row.on }];
             }
             Action::ModulesRoot(i) => {
+                if self.state.module_revealed == Some(i) {
+                    self.state.module_revealed = None;
+                    self.refresh();
+                    return Vec::new();
+                }
                 let view = self.state.modules.as_ref().expect("the page lists modules").as_ref().expect("the modules were read");
                 let row = &view.root[i];
                 return vec![Effect::RootModule { name: row.name.clone(), on: !row.on }];
             }
             Action::AskDeleteModule(i) => {
                 let view = self.state.modules.as_ref().expect("the page lists modules").as_ref().expect("the modules were read");
+                self.state.module_revealed = None;
                 self.state.asking_module = Some(view.root[i].name.clone());
                 self.state.confirm = 0.0;
                 self.refresh();
