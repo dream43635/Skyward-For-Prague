@@ -257,6 +257,8 @@ pub enum Confirm {
     DeleteEntries,
     /// Delete the backup the restore page shows.
     DeleteBackup,
+    /// Delete the root module the modules page asks about.
+    DeleteModule,
     /// Install the update that waits to be agreed to.
     Install,
     /// Install an update that erases all user data after it.
@@ -305,6 +307,8 @@ pub enum Action {
     ModulesKernel(usize),
     /// Switch the root module the page lists at this place on or off.
     ModulesRoot(usize),
+    /// Ask to delete a root module from the modules page.
+    AskDeleteModule(usize),
     /// A swipe-to-confirm track; dragging the knob to the far end confirms.
     Confirm(Confirm),
     /// The pattern grid on the unlock page.
@@ -580,6 +584,7 @@ pub enum Effect {
     KernelModule { name: String, on: bool },
     /// Enable a root module, or disable it.
     RootModule { name: String, on: bool },
+    DeleteModule { name: String },
     /// Read what the boot control holds of the slots, telling it with
     /// [`App::set_boot_slots`].
     ReadSlots,

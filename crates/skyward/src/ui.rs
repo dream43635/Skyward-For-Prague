@@ -3371,6 +3371,22 @@ impl Pages<'_> {
                 let view = self.modules();
                 self.app.set_modules(view);
             }
+            Effect::DeleteModule { name } => {
+                if name.is_empty() || name.contains('/') || name == "." || name == ".." {
+                    let _ = skyward_sys::kmsg(&format!("root module {name}: not a module name"));
+                } else {
+                    let path = Path::new("/data/adb/modules").join(&name);
+                    match fs::remove_dir_all(&path) {
+                        Ok(()) => {
+                            let _ = skyward_sys::kmsg(&format!("root module {name} was deleted"));
+                        }
+                        Err(e) => {
+                            let _ = skyward_sys::kmsg(&format!("root module {name} was not deleted: {e:#}"));
+                        }
+                    }
+                }
+                self.app.set_modules(self.modules());
+            }
             Effect::EnterRecovery => self.enter_recovery()?,
             Effect::FileTransfer(on) => self.file_transfer(on, now)?,
             Effect::Adb(on) => self.adb(on, now)?,

@@ -136,6 +136,7 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
             FsAction::Remake(_) => (confirm::CHANGE, true),
         },
         Confirm::Reboot => (confirm::REBOOT, false),
+        Confirm::DeleteModule => (texts::files::DELETE, true),
         Confirm::Edl => (confirm::ENTER_EDL, true),
         Confirm::Wipe => (confirm::WIPE, true),
         Confirm::Flash => (confirm::FLASH, true),
@@ -522,7 +523,7 @@ pub fn modules(cx: &Ctx) -> Frame {
                     widgets::list(&mut c, t, f, y, &[Row::new(l.among("没有 Root 模块", "沒有 Root 模組", "No root modules")).trail(Trail::None)]).bottom
                 }
                 None => {
-                    let rows: Vec<Row> = view
+                    let mut rows: Vec<Row> = view
                         .root
                         .iter()
                         .map(|m| {
@@ -530,9 +531,24 @@ pub fn modules(cx: &Ctx) -> Frame {
                             if m.note.is_empty() { row } else { row.subtitle(m.note.as_str()) }
                         })
                         .collect();
+                    let labels: Vec<String> = view.root.iter().map(|m| format!("{} {}", l.pick(texts::files::DELETE), m.name)).collect();
+                    for label in &labels {
+                        rows.push(Row::new(label.as_str()).tint(t.pal.danger).trail(Trail::None));
+                    }
                     let list = widgets::list(&mut c, t, f, y, &rows);
-                    out.extend(list.rows.iter().enumerate().map(|(i, &rect)| Hit { rect, action: Action::ModulesRoot(i) }));
-                    list.bottom
+                    let n = view.root.len();
+                    out.extend(list.rows.iter().enumerate().map(|(i, &rect)| Hit {
+                        rect,
+                        action: if i < n { Action::ModulesRoot(i) } else { Action::AskDeleteModule(i - n) },
+                    }));
+                    let mut bottom = list.bottom;
+                    if let Some(name) = &s.asking_module {
+                        let y = widgets::footnote(&mut c, t, f, bottom, &format!("{} {name}?", l.pick(texts::files::DELETE)));
+                        let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), l.pick(texts::files::DELETE), true, s.confirm);
+                        out.push(Hit { rect: track, action: Action::Confirm(Confirm::DeleteModule) });
+                        bottom = track.y + track.h;
+                    }
+                    bottom
                 }
             };
             widgets::footnote(&mut c, t, f, y, l.among(

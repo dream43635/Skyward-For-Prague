@@ -114,6 +114,12 @@ impl App {
                 let row = &view.root[i];
                 return vec![Effect::RootModule { name: row.name.clone(), on: !row.on }];
             }
+            Action::AskDeleteModule(i) => {
+                let view = self.state.modules.as_ref().expect("the page lists modules").as_ref().expect("the modules were read");
+                self.state.asking_module = Some(view.root[i].name.clone());
+                self.state.confirm = 0.0;
+                self.refresh();
+            }
             Action::RebootTarget(i) => {
                 self.state.reboot = i;
                 // What emergency download does stands above its control,
@@ -990,6 +996,13 @@ impl App {
                 }
             }
             Confirm::DeleteEntry => fx.push(Effect::Delete(vec![self.entry_path()])),
+            Confirm::DeleteModule => {
+                if let Some(name) = self.state.asking_module.take() {
+                    self.state.confirm = 0.0;
+                    fx.push(Effect::DeleteModule { name });
+                    self.refresh();
+                }
+            }
             Confirm::DeleteEntries => fx.push(Effect::Delete(self.ticked_paths())),
             // The partition has to be open; whether its users have unlocked
             // their own files makes no difference.

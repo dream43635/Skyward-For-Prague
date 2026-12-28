@@ -220,6 +220,8 @@ pub struct State {
     /// Deleting the entry the file page shows, or the backup the restore
     /// page shows, was asked for; a swipe confirms it.
     pub asking_delete: bool,
+    /// The root module the modules page asks to delete, by name.
+    pub asking_module: Option<String>,
     /// A copy or move waiting on what to do with the names taken where it
     /// goes, and those names.
     pub clash: Option<Clash>,
@@ -378,6 +380,7 @@ impl Default for State {
             editor: None,
             text_clip: None,
             asking_delete: false,
+            asking_module: None,
             clash: None,
             job: None,
             relabel: None,
