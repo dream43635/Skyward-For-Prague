@@ -361,6 +361,7 @@ impl App {
         match s {
             Screen::Mount => vec![Effect::ReadMounts],
             Screen::Modules => vec![Effect::ReadModules],
+            Screen::Apps => vec![Effect::ReadApps],
             Screen::Filesystems => vec![Effect::ReadFilesystems],
             Screen::Slot | Screen::Reboot => vec![Effect::ReadSlots],
             Screen::Systems => vec![Effect::ReadSystems],

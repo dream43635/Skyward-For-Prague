@@ -132,6 +132,11 @@ pub struct State {
     /// The modules page's modules, as the runtime last read them, or why
     /// it could not.
     pub modules: Option<Result<ModulesView, String>>,
+    /// The applications found in the data partition, as the runtime last
+    /// read them, or why it could not.
+    pub apps: Option<Result<AppsView, String>>,
+    /// Whether the applications page also lists preinstalled packages.
+    pub apps_system: bool,
     pub mount_failure: Option<MountFailure>,
     /// Which of [`BACKUP_PARTS`] a backup takes.
     pub backup: [bool; 5],
@@ -236,6 +241,8 @@ pub struct State {
     pub asking_delete: bool,
     /// The root module the modules page asks to delete, by name.
     pub asking_module: Option<String>,
+    /// The package the applications page asks to uninstall.
+    pub asking_app: Option<String>,
     /// A copy or move waiting on what to do with the names taken where it
     /// goes, and those names.
     pub clash: Option<Clash>,
@@ -359,6 +366,8 @@ impl Default for State {
             reflash: None,
         mounts: Ok(Vec::new()),
         modules: None,
+        apps: None,
+        apps_system: false,
             mount_failure: None,
             backup: [true, true, false, false, true],
             backup_to: Place::Storage,
@@ -403,6 +412,7 @@ impl Default for State {
             text_clip: None,
             asking_delete: false,
         asking_module: None,
+        asking_app: None,
             clash: None,
             job: None,
             relabel: None,

@@ -1588,6 +1588,8 @@ pub enum Trail<'a> {
     Value(&'a str),
     /// Right-aligned grey text with no chevron (read-only information).
     Text(&'a str),
+    /// A right-aligned action in the accent colour, as a delete or uninstall button.
+    Action(&'a str),
     Switch(bool),
     Badge(&'a str),
     Check(bool),
@@ -1732,7 +1734,7 @@ fn layout(c: &Canvas, t: &Theme, f: &Fonts, r: &Row) -> Layout {
         Trail::None => m.inner,
         Trail::Arrow => m.chevron_inset + m.chevron_w + m.value_gap,
         Trail::Value(_) => m.chevron_inset + m.chevron_w + m.value_gap * 2.0,
-        Trail::Text(_) => m.inner + m.value_gap,
+        Trail::Text(_) | Trail::Action(_) => m.inner + m.value_gap,
         Trail::Switch(_) => m.inner + m.switch_w + m.value_gap,
         Trail::Badge(_) => m.inner + m.badge_w + m.value_gap,
         Trail::Check(_) => m.inner + m.dp(24.0) + m.value_gap,
@@ -1752,7 +1754,7 @@ fn layout(c: &Canvas, t: &Theme, f: &Fonts, r: &Row) -> Layout {
     // the rest, and no less than half the row, on as many lines as it
     // takes there.
     let (value_lines, value_w, value_max) = match r.trail {
-        Trail::Value(s) | Trail::Text(s) | Trail::Choice(s) | Trail::CheckValue(s, _) => {
+        Trail::Value(s) | Trail::Text(s) | Trail::Action(s) | Trail::Choice(s) | Trail::CheckValue(s, _) => {
             let room = card_w - text_x - end;
             let narrowest = if one_line {
                 title_w
@@ -1863,6 +1865,7 @@ fn draw_row_at(c: &mut Canvas, t: &Theme, f: &Fonts, r: &Row, lay: &Layout, top:
             lay.draw_value(c, t, f, chev_left - m.value_gap, cy, tone.value);
         }
         Trail::Text(_) => lay.draw_value(c, t, f, right - m.inner + dx, cy, tone.value),
+        Trail::Action(_) => lay.draw_value(c, t, f, right - m.inner + dx, cy, t.pal.accent),
         Trail::Switch(on) => switch(c, t, right - m.inner + dx, cy, on),
         Trail::Badge(s) => {
             let (bw, bh) = (m.badge_w, m.badge_h);

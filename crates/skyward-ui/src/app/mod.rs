@@ -38,6 +38,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 mod act;
+mod apps;
 mod backup;
 mod brightness;
 mod calculator;
@@ -73,6 +74,7 @@ mod wipe;
 mod wlan;
 
 pub use backup::*;
+pub use apps::*;
 pub use brightness::*;
 pub use calculator::*;
 pub use decrypt::*;
@@ -227,6 +229,9 @@ pub enum Screen {
     /// The kernel modules and the root modules of the phone, each with a
     /// switch.
     Modules,
+    /// The applications in the data partition, and uninstalling the ones
+    /// that are not part of the system.
+    Apps,
     /// The network joined, and the address and the rest it gave.
     WlanNetwork,
     /// The proxy the network's traffic goes through, typed on the screen's
@@ -259,6 +264,8 @@ pub enum Confirm {
     DeleteBackup,
     /// Delete the root module the modules page asks about.
     DeleteModule,
+    /// Uninstall the application the apps page asks about.
+    UninstallApp,
     /// Install the update that waits to be agreed to.
     Install,
     /// Install an update that erases all user data after it.
@@ -311,6 +318,10 @@ pub enum Action {
     CheckModuleUpdates,
     /// Ask to delete a root module from the modules page.
     AskDeleteModule(usize),
+    /// Remove, or ask to remove, the application at this place in the list.
+    AskUninstallApp(usize),
+    /// Show or hide the system applications in the list.
+    AppsSystem,
     /// A swipe-to-confirm track; dragging the knob to the far end confirms.
     Confirm(Confirm),
     /// The pattern grid on the unlock page.
@@ -608,6 +619,11 @@ pub enum Effect {
     /// Enable a root module, or disable it.
     RootModule { name: String, on: bool },
     DeleteModule { name: String },
+    /// Read the packages installed in the data partition.
+    ReadApps,
+    /// Delete a third-party application's installation directories and its
+    /// data directories.
+    UninstallApp { package: String },
     /// Read what the boot control holds of the slots, telling it with
     /// [`App::set_boot_slots`].
     ReadSlots,

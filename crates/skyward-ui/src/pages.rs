@@ -1,5 +1,5 @@
 use crate::app::{
-    Action, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
+    Action, AppRow, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
     FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keep, Keys, LeftOut, LeftOutWhy, Log,
     Menu, Missing, Part, Pick, Place, Region, Rows,
     Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
@@ -88,6 +88,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Clock => clock(cx),
         Screen::Tools => tools(cx),
         Screen::Modules => modules(cx),
+        Screen::Apps => apps(cx),
         Screen::Files => files(cx),
         Screen::FileInfo => file_info(cx),
         Screen::Permissions => permissions(cx),
@@ -137,6 +138,7 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         },
         Confirm::Reboot => (confirm::REBOOT, false),
         Confirm::DeleteModule => (texts::files::DELETE, true),
+        Confirm::UninstallApp => (texts::files::DELETE, true),
         Confirm::Edl => (confirm::ENTER_EDL, true),
         Confirm::Wipe => (confirm::WIPE, true),
         Confirm::Flash => (confirm::FLASH, true),
@@ -479,6 +481,7 @@ pub fn tools(cx: &Ctx) -> Frame {
                 l.among("关", "關", "Off")
             })),
         Row::new(l.among("模块管理", "模組管理", "Modules")).icon(PURPLE, Icon::Gear),
+        Row::new(l.among("应用管理", "應用管理", "Apps")).icon(BLUE, Icon::Layers),
     ]);
     let out = hits(&list.rows, &[
         Action::Open(Screen::Files),
@@ -486,6 +489,7 @@ pub fn tools(cx: &Ctx) -> Frame {
         Action::Open(Screen::Clock),
         Action::Torch,
         Action::Open(Screen::Modules),
+        Action::Open(Screen::Apps),
     ]);
     Frame::new(t, c, out, l.among("工具", "工具", "Tools"), top)
 }
@@ -644,6 +648,133 @@ pub fn modules(cx: &Ctx) -> Frame {
         }
     };
     Frame::new(t, fit(c, t, bottom), out, l.among("模块管理", "模組管理", "Modules"), top)
+}
+
+/// The applications in the data partition. Third-party packages can be
+/// uninstalled with one confirmation; preinstalled packages are listed only
+/// and are never given a delete action.
+pub fn apps(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let total = match &s.apps {
+        Some(Ok(view)) => view.apps.len(),
+        _ => 0,
+    };
+    let visible = match &s.apps {
+        Some(Ok(view)) => view.apps.iter().filter(|a| s.apps_system || !a.system).count(),
+        _ => 0,
+    };
+    let mut y = widgets::paragraph(
+        &mut c,
+        t,
+        f,
+        top,
+        l.among(
+            "用户空间里装的应用可以在这里卸载，它的安装目录和 /data/data 里的数据会一起去掉。系统应用只列出，不在这里动。",
+            "使用者空間裡安裝的應用程式可以在這裡卸載，它的安裝目錄和 /data/data 裡的資料會一起移除。系統應用只列出，不在這裡更動。",
+            "Apps installed in user space can be uninstalled here; their install directory and data in /data/data are removed with them. System apps are listed only and are not changed here.",
+        ),
+    );
+    let onoff = match l {
+        Lang::Hans => {
+            if s.apps_system { format!("开关打开后列出 · {total}") } else { format!("仅显示用户应用 · {visible}") }
+        }
+        Lang::Hant => {
+            if s.apps_system { format!("開關打開後列出 · {total}") } else { format!("僅顯示使用者應用 · {visible}") }
+        }
+        _ => {
+            if s.apps_system { format!("Showing all · {total}") } else { format!("User apps · {visible}") }
+        }
+    };
+    let syslist = widgets::list(
+        &mut c,
+        t,
+        f,
+        y + t.m.dp(10.0),
+        &[Row::new(l.among("系统应用", "系統應用", "System apps"))
+            .subtitle(onoff.as_str())
+            .trail(Trail::Switch(s.apps_system))],
+    );
+    out.extend(syslist.rows.iter().map(|&rect| Hit { rect, action: Action::AppsSystem }));
+    y = syslist.bottom + t.m.card_gap;
+    let bottom = match &s.apps {
+        None => widgets::list(
+            &mut c,
+            t,
+            f,
+            y,
+            &[Row::new(l.among("正在读取应用", "正在讀取應用", "Reading apps")).trail(Trail::None)],
+        )
+        .bottom,
+        Some(Err(why)) => {
+            let y = widgets::list(
+                &mut c,
+                t,
+                f,
+                y,
+                &[Row::new(l.among("读取失败", "讀取失敗", "Could not read")).trail(Trail::None)],
+            )
+            .bottom;
+            widgets::footnote(&mut c, t, f, y, why)
+        }
+        Some(Ok(view)) => {
+            let shown: Vec<(usize, &AppRow)> = view
+                .apps
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| s.apps_system || !a.system)
+                .collect();
+            if shown.is_empty() {
+                widgets::list(
+                    &mut c,
+                    t,
+                    f,
+                    y,
+                    &[Row::new(l.among("没有找到应用", "沒有找到應用", "No apps found")).trail(Trail::None)],
+                )
+                .bottom
+            } else {
+                let uninstall = l.among("卸载", "卸載", "Uninstall");
+                let system = l.among("系统应用", "系統應用", "System app");
+                let chosen = s.asking_app.as_deref().and_then(|pkg| {
+                    shown.iter().position(|(_, a)| a.package == pkg && !a.system)
+                });
+                let counts: Vec<String> = shown
+                    .iter()
+                    .map(|(_, a)| format!("{} · {}", a.package, fmt::bytes(a.size)))
+                    .collect();
+                let rows: Vec<Row> = shown
+                    .iter()
+                    .zip(counts.iter())
+                    .map(|((_, a), sub)| {
+                        Row::new(a.label.as_str())
+                            .subtitle(sub.as_str())
+                            .trail(if a.system { Trail::Text(system) } else { Trail::Action(uninstall) })
+                    })
+                    .collect();
+                let prompt = chosen.map(|pos| {
+                    let app = shown[pos].1;
+                    match l {
+                        Lang::Hans => format!("卸载 {}？它的安装目录和 /data/data 里的数据会一起删除。", app.label),
+                        Lang::Hant => format!("卸載 {}？它的安裝目錄和 /data/data 裡的資料會一起移除。", app.label),
+                        _ => format!("Uninstall {}? Its install directory and data in /data/data will be removed.", app.label),
+                    }
+                });
+                let list = widgets::module_list(&mut c, t, f, y, &rows, chosen, prompt.as_deref(), uninstall, s.confirm);
+                out.extend(list.block.rows.iter().enumerate().filter_map(|(pos, &rect)| {
+                    let (original, a) = shown[pos];
+                    (!a.system).then_some(Hit { rect, action: Action::AskUninstallApp(original) })
+                }));
+                if let Some(track) = list.confirm {
+                    out.push(Hit { rect: track, action: Action::Confirm(Confirm::UninstallApp) });
+                }
+                list.block.bottom
+            }
+        }
+    };
+    Frame::new(t, fit(c, t, bottom), out, l.among("应用管理", "應用管理", "Apps"), top)
 }
 
 /// A clock: the time and today's date, a countdown and a stopwatch, picked

@@ -125,6 +125,24 @@ impl App {
                 self.state.confirm = 0.0;
                 self.refresh();
             }
+            Action::AskUninstallApp(i) => {
+                let view = self.state.apps.as_ref().expect("the page lists apps").as_ref().expect("the apps were read");
+                let Some(row) = view.apps.get(i).filter(|a| !a.system) else { return vec![] };
+                let package = row.package.clone();
+                self.state.asking_app = if self.state.asking_app.as_deref() == Some(package.as_str()) {
+                    None
+                } else {
+                    Some(package)
+                };
+                self.state.confirm = 0.0;
+                self.refresh();
+            }
+            Action::AppsSystem => {
+                self.state.apps_system = !self.state.apps_system;
+                self.state.asking_app = None;
+                self.state.confirm = 0.0;
+                self.refresh();
+            }
             Action::CheckModuleUpdates => return vec![Effect::CheckModuleUpdates],
             Action::RebootTarget(i) => {
                 self.state.reboot = i;
@@ -1119,6 +1137,16 @@ impl App {
                 if let Some(name) = self.state.asking_module.take() {
                     self.state.confirm = 0.0;
                     fx.push(Effect::DeleteModule { name });
+                    self.refresh();
+                }
+            }
+            Confirm::UninstallApp => {
+                // Take the package from a fresh view, never from a stale hit:
+                // a package that is system, or no longer listed, is ignored.
+                if let Some(package) = self.uninstall_row().map(|a| a.package.clone()) {
+                    self.state.asking_app = None;
+                    self.state.confirm = 0.0;
+                    fx.push(Effect::UninstallApp { package });
                     self.refresh();
                 }
             }

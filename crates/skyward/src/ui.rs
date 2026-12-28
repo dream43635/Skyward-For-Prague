@@ -34,6 +34,199 @@ fn start_module_updates(servers: Servers) -> Result<skyward_sys::worker::Worker<
     })
 }
 
+/// A conservative answer to "did the phone ship this package?".  The ABX
+/// package database is not read here, so the signature and installer from
+/// packages.list plus the well-known OEM namespaces decide; anything that
+/// looks built in stays read-only on the apps page.
+fn shipped_package(package: &str, seinfo: &str, installer: &str) -> bool {
+    const NAMESPACES: &[&str] = &[
+        "com.android.", "com.google.", "com.miui.", "com.xiaomi.", "com.mi.", "miui.", "com.qualcomm.", "com.mediatek.",
+        "org.codeaurora.", "com.everlight.", "com.tencent.smtt.", "com.iflytek.",
+    ];
+    let marked = seinfo.split(':').any(|part| {
+        part == "platform" || part == "privapp" || part.starts_with("partition=")
+    });
+    let shared = matches!(installer, "" | "null" | "@system" | "android" | "com.android.updater");
+    marked || shared || NAMESPACES.iter().any(|p| package.starts_with(p))
+}
+
+/// Whether `name` can be a package folder name: dots and identifier
+/// characters only, never a slash or a parent component.
+fn valid_package_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && name.split('.').all(|part| {
+            let mut cs = part.chars();
+            cs.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+}
+
+/// The package a directory in /data/app belongs to: Android stores a
+/// versioned name such as `com.example-1` under either a hash directory
+/// or directly at the top of /data/app. Package names never contain a dash.
+fn package_of_app_dir(name: &str) -> Option<&str> {
+    let package = name.split('-').next().unwrap_or("");
+    valid_package_name(package).then_some(package)
+}
+
+/// Each package folder under /data/app with its full path.
+fn app_directories() -> Vec<(String, PathBuf)> {
+    let mut found = Vec::new();
+    let Ok(outer) = fs::read_dir("/data/app") else { return found };
+    for entry in outer.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !path.is_dir() {
+            continue;
+        }
+        if name.starts_with("~~") {
+            let Ok(inner) = fs::read_dir(&path) else { continue };
+            for child in inner.flatten() {
+                let child_path = child.path();
+                let child_name = child.file_name().to_string_lossy().into_owned();
+                if child_path.is_dir() {
+                    if let Some(package) = package_of_app_dir(&child_name) {
+                        found.push((package.to_string(), child_path));
+                    }
+                }
+            }
+        } else if let Some(package) = package_of_app_dir(&name) {
+            found.push((package.to_string(), path));
+        }
+    }
+    found
+}
+
+/// Bytes of regular files below one apps installation directory, without
+/// following symlinks.
+fn directory_size(root: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
+            if meta.is_dir() {
+                pending.push(entry.path());
+            } else if meta.is_file() {
+                total = total.saturating_add(meta.size());
+            }
+        }
+    }
+    total
+}
+
+/// Read the applications page's rows. packages.list is the authority for
+/// which packages are installed; /data/app supplies sizes and tells which
+/// have a user-space copy.
+fn read_apps() -> Result<skyward_ui::app::AppsView, String> {
+    let text = fs::read_to_string("/data/system/packages.list").context("read /data/system/packages.list").map_err(|e| format!("{e:#}"))?;
+    let mut folders: std::collections::BTreeMap<String, Vec<PathBuf>> = std::collections::BTreeMap::new();
+    for (package, path) in app_directories() {
+        folders.entry(package).or_default().push(path);
+    }
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 6 {
+            continue;
+        }
+        let package = fields[0];
+        if !valid_package_name(package) {
+            continue;
+        }
+        let Some(dirs) = folders.get(package) else { continue };
+        let Some(first) = dirs.first() else { continue };
+        if !first.exists() {
+            continue;
+        }
+        let size = dirs.iter().map(|d| directory_size(d)).sum();
+        let system = shipped_package(package, fields[4], fields.last().copied().unwrap_or(""));
+        rows.push(skyward_ui::app::AppRow { package: package.to_string(), label: package.to_string(), size, system });
+    }
+    rows.sort_by(|a, b| (a.system, &a.label).cmp(&(b.system, &b.label)));
+    Ok(skyward_ui::app::AppsView { apps: rows })
+}
+
+/// Remove a package's user-space installation, its /data/data directory
+/// and its credential-encrypted storage for every user. A symlink is
+/// unlinked, never followed. Errors are collected so every path is tried.
+fn uninstall_app(package: &str, view: &skyward_ui::app::AppsView) -> Result<(), String> {
+    if !valid_package_name(package) {
+        return Err(format!("not a package name: {package}"));
+    }
+    let Some(row) = view.apps.iter().find(|a| a.package == package) else {
+        return Err(format!("{package} is not in the installed app list"));
+    };
+    if row.system {
+        return Err(format!("{package} is a system app and is read-only here"));
+    }
+    let mut targets: Vec<PathBuf> = app_directories()
+        .into_iter()
+        .filter(|(name, _)| name == package)
+        .map(|(_, path)| path)
+        .collect();
+    if targets.is_empty() {
+        return Err(format!("{package} has no installation directory"));
+    }
+    targets.push(Path::new("/data/data").join(package));
+    for encrypted in ["/data/user", "/data/user_de"] {
+        let Ok(entries) = fs::read_dir(encrypted) else { continue };
+        for entry in entries.flatten() {
+            let user = entry.path();
+            let numeric = entry.file_name().to_string_lossy().chars().all(|c| c.is_ascii_digit());
+            if numeric && user.is_dir() {
+                targets.push(user.join(package));
+            }
+        }
+    }
+    // The outer hash directory may be left empty once its one package
+    // folder is gone. Remember those before deleting their children.
+    let mut empty_parents = Vec::new();
+    for target in &targets {
+        if let Some(parent) = target.parent() {
+            if parent.parent() == Some(Path::new("/data/app")) {
+                empty_parents.push(parent.to_path_buf());
+            }
+        }
+    }
+    let mut failures = Vec::new();
+    let mut removed = 0usize;
+    for target in targets {
+        let meta = match fs::symlink_metadata(&target) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                failures.push(format!("{}: {e}", target.display()));
+                continue;
+            }
+        };
+        let outcome = if meta.file_type().is_symlink() || meta.is_file() {
+            fs::remove_file(&target)
+        } else if meta.is_dir() {
+            fs::remove_dir_all(&target)
+        } else {
+            Ok(())
+        };
+        match outcome {
+            Ok(()) => removed += 1,
+            Err(e) => failures.push(format!("{}: {e}", target.display())),
+        }
+    }
+    for parent in empty_parents {
+        let empty = fs::read_dir(&parent).ok().and_then(|mut e| e.next().is_none().then_some(())).is_some();
+        if empty {
+            let _ = fs::remove_dir(&parent);
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{package}: removed {removed}, failed: {}", failures.join("; ")))
+    }
+}
+
 
 use crate::backup;
 use crate::decrypt::{self, Decryptor};
@@ -3460,6 +3653,26 @@ impl Pages<'_> {
             Effect::ReadModules => {
                 let view = self.modules();
                 self.app.set_modules(view);
+            }
+            Effect::ReadApps => {
+                self.app.set_apps(read_apps());
+            }
+            Effect::UninstallApp { package } => {
+                let outcome = match read_apps() {
+                    Ok(view) => uninstall_app(&package, &view),
+                    Err(why) => Err(why),
+                };
+                match outcome {
+                    Ok(()) => {
+                        let _ = skyward_sys::kmsg(&format!("app {package} was uninstalled, with its data"));
+                        self.app.report(&format!("已卸载 {package}"), monotonic_ms());
+                    }
+                    Err(why) => {
+                        let _ = skyward_sys::kmsg(&format!("app {package} was not uninstalled: {why}"));
+                        self.app.report(&format!("卸载失败：{why}"), monotonic_ms());
+                    }
+                }
+                self.app.set_apps(read_apps());
             }
             Effect::KernelModule { name, on } => {
                 let outcome = if on {
