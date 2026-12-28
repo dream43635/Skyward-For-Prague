@@ -135,12 +135,26 @@ impl App {
                     Some(package)
                 };
                 self.state.confirm = 0.0;
+                self.state.apps_search = false;
                 self.refresh();
             }
             Action::AppsSystem => {
                 self.state.apps_system = !self.state.apps_system;
                 self.state.asking_app = None;
                 self.state.confirm = 0.0;
+                self.refresh();
+            }
+            Action::AppsSearch => {
+                if !self.state.apps_search {
+                    self.state.layer = Layer::Letters;
+                }
+                self.state.apps_search = true;
+                self.refresh();
+            }
+            Action::AppsClear => {
+                self.state.apps_query.clear();
+                self.state.asking_app = None;
+                self.edits += 1;
                 self.refresh();
             }
             Action::CheckModuleUpdates => return vec![Effect::CheckModuleUpdates],
@@ -858,6 +872,7 @@ impl App {
     pub(super) fn typing(&mut self) -> Option<&mut Line> {
         Some(match self.screen() {
             Screen::Search => &mut self.state.search,
+            Screen::Apps => &mut self.state.apps_query,
             Screen::Editor => return self.state.editor.as_mut().and_then(Editor::bar_field),
             Screen::Rename | Screen::NewFolder | Screen::NewFile => &mut self.state.new_name,
             Screen::WlanPassword => &mut self.state.password,
@@ -925,6 +940,10 @@ impl App {
             }
             Cap::Show(layer) => self.state.layer = layer,
             Cap::Enter => match self.screen() {
+                Screen::Apps => {
+                    self.state.apps_search = false;
+                    self.state.layer = Layer::Letters;
+                }
                 Screen::Search => {
                     if let Some(first) = search::find_on(&self.state.search, l, |screen| self.state.offers(screen)).first() {
                         return self.act(Action::Open(first.screen), now);
@@ -1032,7 +1051,7 @@ impl App {
         }
         // What is typed shows above the keyboard, which stays as it was
         // while its keys do.
-        if matches!(cap, Cap::Char(_) | Cap::Space | Cap::Backspace) && self.state.layer == layer {
+        if self.screen() != Screen::Apps && matches!(cap, Cap::Char(_) | Cap::Space | Cap::Backspace) && self.state.layer == layer {
             let t = self.theme();
             self.refresh_rows(0, (t.m.h as f32 - widgets::keyboard_height(&t)).floor() as u32);
         } else {

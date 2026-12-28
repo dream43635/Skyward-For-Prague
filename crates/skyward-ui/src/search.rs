@@ -130,6 +130,79 @@ pub fn find_on(query: &str, l: Lang, offers: impl Fn(Screen) -> bool) -> Vec<&'s
     find(query, l).into_iter().filter(|e| offers(e.screen)).collect()
 }
 
+/// One syllable or letter as the search keyboard writes it: small Latin
+/// letters and digits only.
+fn latin(text: &str) -> String {
+    text.chars().filter(|ch| ch.is_ascii_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// The reading of one character where the usual one is wrong for an app
+/// name. The list is deliberately small and context-bound: outside these
+/// words the character keeps its more common reading.
+fn reading(chars: &[char], at: usize) -> String {
+    let ch = chars[at];
+    let before = at.checked_sub(1).map(|k| chars[k]);
+    let after = chars.get(at + 1).copied();
+    let over = match ch {
+        '乐' if before == Some('音') || matches!(after, Some('队' | '器' | '团' | '曲' | '章')) => Some("yue"),
+        '行' if matches!(before, Some('银' | '商' | '车')) || matches!(after, Some('业' | '情' | '列' | '长' | '政')) => Some("hang"),
+        '重' if matches!(after, Some('庆' | '复' | '新' | '启' | '叠' | '申' | '组' | '建' | '温' | '来' | '任' | '置')) => Some("chong"),
+        _ => None,
+    };
+    over.map(str::to_owned).unwrap_or_else(|| latin(deunicode::deunicode_char(ch).unwrap_or_default()))
+}
+
+/// An app name as the search keyboard writes it: its full reading with no
+/// separators, and the first letter of each character's reading. Han
+/// characters are read in Mandarin; Latin letters, digits and names in
+/// other scripts are folded to plain small Latin letters in full.
+pub fn app_key(name: &str) -> (String, String) {
+    let chars: Vec<char> = name.chars().collect();
+    let (mut full, mut initials) = (String::new(), String::new());
+    for (at, &ch) in chars.iter().enumerate() {
+        if ch.is_ascii_alphanumeric() {
+            let small = ch.to_ascii_lowercase();
+            full.push(small);
+            initials.push(small);
+        } else if ch.is_ascii() {
+            continue;
+        } else if ch.script() == Script::Han {
+            let read = reading(&chars, at);
+            if let Some(first) = read.chars().next() {
+                initials.push(first);
+                full.push_str(&read);
+            }
+        } else {
+            let read = latin(deunicode::deunicode_char(ch).unwrap_or_default());
+            if let Some(first) = read.chars().next() {
+                initials.push(first);
+                full.push_str(&read);
+            }
+        }
+    }
+    (full, initials)
+}
+
+/// Whether an app's name or package answers `query`, typed in Latin
+/// letters: its name as typed, its package without punctuation, its
+/// Mandarin reading with no separators, or that reading's initials.
+pub fn app_matches(name: &str, package: &str, query: &str) -> bool {
+    let raw = typed(query.trim());
+    let compact = latin(&raw);
+    if raw.is_empty() {
+        return true;
+    }
+    let name = typed(name);
+    if name.contains(&raw) {
+        return true;
+    }
+    if compact.is_empty() {
+        return false;
+    }
+    let (full, initials) = app_key(&name);
+    full.contains(&compact) || initials.contains(&compact) || latin(&typed(package)).contains(&compact)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,5 +317,27 @@ mod tests {
         assert!(find("", Lang::Hans).is_empty());
         assert!(find("   ", Lang::En).is_empty());
         assert!(find("zzzz", Lang::Hant).is_empty());
+    }
+
+    #[test]
+    fn an_app_is_found_by_full_pinyin_initials_english_or_package() {
+        assert!(app_matches("中国工商银行", "com.icbc", "gongshang"));
+        assert!(app_matches("中国工商银行", "com.icbc", "yinhang"));
+        assert!(app_matches("中国工商银行", "com.icbc", "zggsyh"));
+        assert!(app_matches("中国工商银行", "com.icbc", "ICBC"));
+        assert!(app_matches("中国工商银行", "com.icbc", "工商"));
+        assert!(app_matches("MT管理器", "bin.mt.plus", "mtglq"));
+        assert!(app_matches("MT管理器", "bin.mt.plus", "guan li qi"));
+        assert!(app_matches("Adobe Photoshop Express", "com.adobe.psmobile", "Photoshop"));
+        assert!(app_matches("123云盘", "com.mfcloudcalculate.networkdisk", "123yp"));
+        assert!(!app_matches("设置", "com.android.settings", "yy"));
+    }
+
+    #[test]
+    fn an_apps_full_pinyin_has_no_tones_or_spaces() {
+        assert_eq!(app_key("网易云音乐"), ("wangyiyunyinyue".into(), "wyyyy".into()));
+        assert_eq!(app_key("重庆银行"), ("chongqingyinhang".into(), "cqyh".into()));
+        assert_eq!(app_key("MT管理器"), ("mtguanliqi".into(), "mtglq".into()));
+        assert!(app_matches("网易云音乐", "com.netease.cloudmusic", "wyyyy"));
     }
 }

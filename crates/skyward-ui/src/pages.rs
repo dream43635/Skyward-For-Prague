@@ -710,6 +710,20 @@ pub fn apps(cx: &Ctx) -> Frame {
             "Apps installed in user space can be uninstalled here; their install directory and data in /data/data are removed with them. System apps are listed only and are not changed here.",
         ),
     );
+    let margin = t.m.margin;
+    let field_cy = y + t.m.dp(12.0) + t.m.search_h / 2.0;
+    let hint = l.among("搜索应用或包名", "搜尋應用程式或套件名稱", "Search apps or packages");
+    let field = widgets::search_field(&mut c, t, f, margin, t.m.w as f32 - margin * 2.0, field_cy, &s.apps_query, hint);
+    if s.apps_search {
+        // Under the button that clears it, which is pushed after.
+        out.push(Hit { rect: field.text.rect, action: Action::Caret });
+    } else {
+        out.push(Hit { rect: field.field, action: Action::AppsSearch });
+    }
+    if let Some(rect) = field.clear {
+        out.push(Hit { rect, action: Action::AppsClear });
+    }
+    y = field.field.y + field.field.h;
     let onoff = match l {
         Lang::Hans => {
             if s.apps_system { format!("开关打开后列出 · {total}") } else { format!("仅显示用户应用 · {visible}") }
@@ -753,11 +767,12 @@ pub fn apps(cx: &Ctx) -> Frame {
             widgets::footnote(&mut c, t, f, y, why)
         }
         Some(Ok(view)) => {
+            let query = s.apps_query.to_string();
             let shown: Vec<(usize, &AppRow)> = view
                 .apps
                 .iter()
                 .enumerate()
-                .filter(|(_, a)| s.apps_system || !a.system)
+                .filter(|(_, a)| (s.apps_system || !a.system) && search::app_matches(&a.label, &a.package, &query))
                 .collect();
             if shown.is_empty() {
                 widgets::list(
@@ -807,7 +822,21 @@ pub fn apps(cx: &Ctx) -> Frame {
             }
         }
     };
-    Frame::new(t, fit(c, t, bottom), out, l.among("应用管理", "應用管理", "Apps"), top)
+    let dock = s.apps_search.then(|| {
+        let height = widgets::keyboard_height(t);
+        let mut canvas = Canvas::new(t.m.w, height.round() as u32);
+        let enter = l.among("完成", "完成", "Done");
+        let keys = widgets::keyboard(&mut canvas, t, f, s.lang, 0.0, s.layer, &s.keys_held(), enter);
+        let hits = keys.into_iter().map(|(rect, cap)| Hit { rect, action: Action::Type(cap) }).collect();
+        Dock { canvas, hits }
+    });
+    let mut frame = Frame::new(t, fit(c, t, bottom), out, l.among("应用管理", "應用管理", "Apps"), top);
+    frame.dock = dock;
+    if s.apps_search {
+        frame.caret = Some(field.caret);
+        frame.fields = vec![(Action::Caret, field.text)];
+    }
+    frame
 }
 
 /// A clock: the time and today's date, a countdown and a stopwatch, picked

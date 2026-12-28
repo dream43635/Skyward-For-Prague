@@ -90,6 +90,12 @@ impl App {
     /// and in a place, until it reaches the place's top.
     pub(super) fn back(&mut self, now: u64) -> Vec<Effect> {
         let mut fx = Vec::new();
+        if self.screen() == Screen::Apps && self.state.apps_search {
+            self.state.apps_search = false;
+            self.state.layer = Layer::Letters;
+            self.refresh();
+            return fx;
+        }
         if self.split_active() && self.stack.len() <= 2 {
             if self.screen() == Screen::Search {
                 let prev = self.split.as_mut().and_then(|sp| sp.before_search.take()).unwrap_or(Screen::About);
@@ -361,7 +367,12 @@ impl App {
         match s {
             Screen::Mount => vec![Effect::ReadMounts],
             Screen::Modules => vec![Effect::ReadModules],
-            Screen::Apps => vec![Effect::ReadApps],
+            Screen::Apps => {
+                self.state.apps_query.clear();
+                self.state.apps_search = false;
+                self.state.layer = Layer::Letters;
+                vec![Effect::ReadApps]
+            }
             Screen::Filesystems => vec![Effect::ReadFilesystems],
             Screen::Slot | Screen::Reboot => vec![Effect::ReadSlots],
             Screen::Systems => vec![Effect::ReadSystems],

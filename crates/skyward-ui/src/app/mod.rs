@@ -323,6 +323,10 @@ pub enum Action {
     AskUninstallApp(usize),
     /// Show or hide the system applications in the list.
     AppsSystem,
+    /// Put the cursor in the application list's search box.
+    AppsSearch,
+    /// Empty the application list's search box.
+    AppsClear,
     /// Use the image file the file page shows as the pages' backdrop.
     SetBackground,
     /// Go back to the theme's plain colours.

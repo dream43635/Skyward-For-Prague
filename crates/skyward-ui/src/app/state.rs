@@ -147,6 +147,10 @@ pub struct State {
     pub apps: Option<Result<AppsView, String>>,
     /// Whether the applications page also lists preinstalled packages.
     pub apps_system: bool,
+    /// What is typed into the application list's search box.
+    pub apps_query: Line,
+    /// Whether that box has the keyboard.
+    pub apps_search: bool,
     pub mount_failure: Option<MountFailure>,
     /// Which of [`BACKUP_PARTS`] a backup takes.
     pub backup: [bool; 5],
@@ -381,6 +385,8 @@ impl Default for State {
         modules: None,
         apps: None,
         apps_system: false,
+        apps_query: Line::default(),
+        apps_search: false,
             mount_failure: None,
             backup: [true, true, false, false, true],
             backup_to: Place::Storage,
