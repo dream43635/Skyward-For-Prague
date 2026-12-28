@@ -98,6 +98,90 @@ fn app_directories() -> Vec<(String, PathBuf)> {
     found
 }
 
+/// The main APK in an application directory. Stock apps often use
+/// `<Dir>/<Dir>.apk` rather than `base.apk`.
+fn apk_in_dir(dir: &Path) -> Option<PathBuf> {
+    let base = dir.join("base.apk");
+    if base.is_file() {
+        return Some(base);
+    }
+    let named = dir.file_name().map(|n| dir.join(n).with_extension("apk"));
+    if named.as_ref().is_some_and(|p| p.is_file()) {
+        return named;
+    }
+    let mut fallback = None;
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "apk") && path.is_file() {
+            fallback = Some(path);
+            break;
+        }
+    }
+    fallback
+}
+
+/// Where recovery has the read-only stock partitions mounted. Besides the
+/// normal first-stage mounts, this device exposes system, system_ext and the
+/// Xiaomi additions below /mnt. All are optional; a missing root is skipped.
+const STOCK_APP_ROOTS: &[&str] = &[
+    "/system/app",
+    "/system/priv-app",
+    "/system/data-app",
+    "/system_ext/app",
+    "/system_ext/priv-app",
+    "/product/app",
+    "/product/priv-app",
+    "/product/data-app",
+    "/product/pangu/system/app",
+    "/product/pangu/system/priv-app",
+    "/vendor/app",
+    "/vendor/priv-app",
+    "/vendor/odm/app",
+    "/vendor/odm/priv-app",
+    "/odm/app",
+    "/odm/priv-app",
+    "/mnt/system/system/app",
+    "/mnt/system/system/priv-app",
+    "/mnt/system/system/data-app",
+    "/mnt/system_ext/app",
+    "/mnt/system_ext/priv-app",
+    "/mnt/mi_ext/system/app",
+    "/mnt/mi_ext/system/priv-app",
+    "/mnt/mi_ext/product/app",
+    "/mnt/mi_ext/product/priv-app",
+    "/mnt/mi_ext/product/data-app",
+    "/mnt/mi_product/product/app",
+    "/mnt/mi_product/product/priv-app",
+    "/mnt/mi_product/product/data-app",
+    "/mnt/mi_product/product/pangu/system/app",
+    "/mnt/mi_product/product/pangu/system/priv-app",
+];
+
+/// Stock packages have no `/data/app` folder, so find their APK by reading
+/// the package name from each manifest under the mounted app roots. Built
+/// once in the recovery's lifetime.
+fn stock_app_index() -> &'static std::collections::BTreeMap<String, PathBuf> {
+    static INDEX: std::sync::OnceLock<std::collections::BTreeMap<String, PathBuf>> = std::sync::OnceLock::new();
+    INDEX.get_or_init(|| {
+        let mut found = std::collections::BTreeMap::new();
+        for root in STOCK_APP_ROOTS {
+            let Ok(entries) = fs::read_dir(root) else { continue };
+            for entry in entries.flatten() {
+                let dir = entry.path();
+                if !dir.is_dir() {
+                    continue;
+                }
+                let Some(apk) = apk_in_dir(&dir) else { continue };
+                let Some(package) = crate::apklabel::app_package(&apk) else { continue };
+                if valid_package_name(&package) {
+                    found.entry(package).or_insert(apk);
+                }
+            }
+        }
+        found
+    })
+}
+
 /// Bytes of regular files below one apps installation directory, without
 /// following symlinks.
 fn directory_size(root: &Path) -> u64 {
@@ -118,14 +202,15 @@ fn directory_size(root: &Path) -> u64 {
 }
 
 /// Read the applications page's rows. packages.list is the authority for
-/// which packages are installed; /data/app supplies sizes and tells which
-/// have a user-space copy.
+/// which packages are installed; /data/app and the mounted stock partitions
+/// supply each package's current APK, its readable name and its size.
 fn read_apps() -> Result<skyward_ui::app::AppsView, String> {
     let text = fs::read_to_string("/data/system/packages.list").context("read /data/system/packages.list").map_err(|e| format!("{e:#}"))?;
     let mut folders: std::collections::BTreeMap<String, Vec<PathBuf>> = std::collections::BTreeMap::new();
     for (package, path) in app_directories() {
         folders.entry(package).or_default().push(path);
     }
+    let stock = stock_app_index();
     let mut rows = Vec::new();
     for line in text.lines() {
         let fields: Vec<&str> = line.split_whitespace().collect();
@@ -136,17 +221,21 @@ fn read_apps() -> Result<skyward_ui::app::AppsView, String> {
         if !valid_package_name(package) {
             continue;
         }
-        let Some(dirs) = folders.get(package) else { continue };
-        let Some(first) = dirs.first() else { continue };
-        if !first.exists() {
-            continue;
-        }
-        let size = dirs.iter().map(|d| directory_size(d)).sum();
-        let system = shipped_package(package, fields[4], fields.last().copied().unwrap_or(""));
+        let dirs = folders.get(package);
+        let stock_apk = stock.get(package);
+        let size = dirs.map(|ds| ds.iter().map(|d| directory_size(d)).sum()).unwrap_or_else(|| {
+            stock_apk
+                .and_then(|apk| apk.parent())
+                .map(directory_size)
+                .unwrap_or(0)
+        });
+        // A package with only a stock copy is built in. When it also has an
+        // updated copy in /data/app, its installer and signature say whether
+        // it is still a preinstalled application.
+        let system = dirs.is_none() || shipped_package(package, fields[4], fields.last().copied().unwrap_or(""));
         let label = dirs
-            .iter()
-            .map(|dir| dir.join("base.apk"))
-            .find(|apk| apk.is_file())
+            .and_then(|dirs| dirs.iter().find_map(|dir| apk_in_dir(dir)))
+            .or_else(|| stock_apk.cloned())
             .and_then(|apk| crate::apklabel::cached_app_label(&apk));
         rows.push(skyward_ui::app::AppRow {
             package: package.to_string(),
@@ -155,6 +244,7 @@ fn read_apps() -> Result<skyward_ui::app::AppsView, String> {
             system,
         });
     }
+    let _ = skyward_sys::kmsg(&format!("apps: {} packages, {} data dirs, {} stock APKs, {} rows", text.lines().count(), folders.len(), stock.len(), rows.len()));
     rows.sort_by(|a, b| (a.system, &a.label).cmp(&(b.system, &b.label)));
     Ok(skyward_ui::app::AppsView { apps: rows })
 }
@@ -3385,14 +3475,17 @@ impl Pages<'_> {
                 libc::setpriority(libc::PRIO_PROCESS, 0, 10);
             }
             let mut batch = Vec::new();
-            let mut apps = app_directories();
-            apps.sort_by(|a, b| a.0.cmp(&b.0));
-            for (package, dir) in apps {
-                let apk = dir.join("base.apk");
-                if apk.is_file() {
-                    if let Some(label) = crate::apklabel::app_label(&apk) {
-                        batch.push((package, label));
-                    }
+            let stock = stock_app_index();
+            let mut apps: std::collections::BTreeMap<String, PathBuf> = app_directories()
+                .into_iter()
+                .filter_map(|(package, dir)| apk_in_dir(&dir).map(|apk| (package, apk)))
+                .collect();
+            for (package, apk) in stock {
+                apps.entry(package.clone()).or_insert_with(|| apk.clone());
+            }
+            for (package, apk) in apps {
+                if let Some(label) = crate::apklabel::app_label(&apk) {
+                    batch.push((package, label));
                 }
                 if !batch.is_empty() {
                     if tx.send(AppLabelsMessage::Labels(std::mem::take(&mut batch))).is_err() {

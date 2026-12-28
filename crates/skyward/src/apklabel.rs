@@ -146,6 +146,53 @@ fn manifest_label(b: &[u8]) -> Option<Label> {
     None
 }
 
+/// The package name declared by the APK's root `<manifest package="...">`.
+/// This reads only the binary manifest, which is cheap enough to index the
+/// stock applications on the mounted system partitions.
+fn manifest_package(b: &[u8]) -> Option<String> {
+    if u16_at(b, 0)? != 3 {
+        return None;
+    }
+    let mut p = u16_at(b, 2)? as usize;
+    let mut pool: Option<Pool> = None;
+    while p.checked_add(8)? <= b.len() {
+        let kind = u16_at(b, p)?;
+        let size = u32_at(b, p + 4)? as usize;
+        if size < 8 {
+            break;
+        }
+        if kind == 1 {
+            pool = Pool::parse(b, p);
+        } else if kind == 0x102 {
+            let strings = pool.as_ref()?;
+            if strings.get(u32_at(b, p + 20)?)? != "manifest" {
+                return None;
+            }
+            let attr_start = p.checked_add(16)?.checked_add(u16_at(b, p + 24)? as usize)?;
+            let attr_size = u16_at(b, p + 26)? as usize;
+            let attr_count = u16_at(b, p + 28)? as usize;
+            for i in 0..attr_count {
+                let a = attr_start.checked_add(i.checked_mul(attr_size)?)?;
+                if strings.get(u32_at(b, a + 4)?)? != "package" {
+                    continue;
+                }
+                let raw = u32_at(b, a + 8)?;
+                let text = if raw != u32::MAX {
+                    strings.get(raw)?
+                } else if *b.get(a + 15)? == 0x03 {
+                    strings.get(u32_at(b, a + 16)?)?
+                } else {
+                    return None;
+                };
+                return (!text.is_empty()).then(|| text.to_string());
+            }
+            return None;
+        }
+        p = p.checked_add(size)?;
+    }
+    None
+}
+
 struct Package {
     id: u32,
     start: usize,
@@ -285,6 +332,7 @@ fn read_label(apk: &Path) -> Option<String> {
 }
 
 static LABELS: OnceLock<Mutex<HashMap<PathBuf, Option<String>>>> = OnceLock::new();
+static PACKAGES: OnceLock<Mutex<HashMap<PathBuf, Option<String>>>> = OnceLock::new();
 
 /// A label already worked out by the background reader, if there is one.
 /// The page thread never opens an APK itself.
@@ -306,4 +354,26 @@ pub fn app_label(apk: &Path) -> Option<String> {
         cache.insert(apk.to_path_buf(), label.clone());
     }
     label
+}
+
+/// Package name declared by the APK. Cached by path because the stock app
+/// index is built once and later reads use the same files.
+pub fn app_package(apk: &Path) -> Option<String> {
+    let cache = PACKAGES.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(cache) = cache.lock() {
+        if let Some(package) = cache.get(apk) {
+            return package.clone();
+        }
+    }
+    let package = (|| {
+        let file = File::open(apk).ok()?;
+        let mut zip = zip::ZipArchive::new(file).ok()?;
+        let mut manifest = Vec::new();
+        zip.by_name("AndroidManifest.xml").ok()?.read_to_end(&mut manifest).ok()?;
+        manifest_package(&manifest)
+    })();
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert(apk.to_path_buf(), package.clone());
+    }
+    package
 }
