@@ -2343,7 +2343,7 @@ impl<'a> Pages<'a> {
             .modules
             .load
             .iter()
-            .map(|name| skyward_ui::app::ModuleRow { name: name.clone(), note: String::new(), desc: String::new(), on: loaded.contains(name.as_str()), latest: None })
+            .map(|name| skyward_ui::app::ModuleRow { name: name.clone(), display: String::new(), author: String::new(), note: String::new(), desc: String::new(), on: loaded.contains(name.as_str()), latest: None })
             .collect();
         let mut root = Vec::new();
         let mut root_error = None;
@@ -2355,10 +2355,18 @@ impl<'a> Pages<'a> {
                         continue;
                     }
                     let name = e.file_name().to_string_lossy().into_owned();
+                    let mut display = String::new();
+                    let mut author = String::new();
                     let mut note = String::new();
                     let mut desc = String::new();
                     if let Ok(prop) = fs::read_to_string(path.join("module.prop")) {
                         for line in prop.lines() {
+                            if let Some(v) = line.strip_prefix("name=") {
+                                display = v.trim().to_string();
+                            }
+                            if let Some(v) = line.strip_prefix("author=") {
+                                author = v.trim().to_string();
+                            }
                             if let Some(v) = line.strip_prefix("version=") {
                                 note = v.trim().to_string();
                             }
@@ -2370,7 +2378,7 @@ impl<'a> Pages<'a> {
                             }
                         }
                     }
-                    root.push(skyward_ui::app::ModuleRow { name, note, desc, on: !path.join("disable").exists(), latest: None });
+                    root.push(skyward_ui::app::ModuleRow { name, display, author, note, desc, on: !path.join("disable").exists(), latest: None });
                 }
                 root.sort_by(|a, b| a.name.cmp(&b.name));
             }

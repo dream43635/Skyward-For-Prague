@@ -306,32 +306,6 @@ impl App {
                         // over the page lets the choice go, and the page
                         // under the list stays where it is.
                         _ if dy.abs() > slop && self.menu_open() => Drag::Held,
-                        // A root module row follows a sideways finger, uncovering
-                        // its delete action as it goes left and covering it again
-                        // as it goes right.
-                        _ if dx.abs() > slop && dx.abs() > dy.abs() && matches!(action, Some(Action::ModulesRoot(_))) => {
-                            if let Some(Action::ModulesRoot(i)) = action {
-                                let start = if self.state.module_revealed == Some(i) { self.state.module_slide } else { 0.0 };
-                                if dx < 0.0 || start > 0.0 {
-                                    let max = m.dp(widgets::SWIPE_ACTION_DP);
-                                    self.module_anim = None;
-                                    self.state.asking_module = None;
-                                    self.state.module_revealed = Some(i);
-                                    self.state.module_slide = start.clamp(0.0, max);
-                                    // The row starts from where it stood when the
-                                    // finger crossed the slop, not from the press:
-                                    // there is no jump at the start of the drag.
-                                    self.swipe_tracker.clear();
-                                    self.swipe_tracker.add(now, x);
-                                    self.refresh();
-                                    Drag::SwipeModule { index: i, x0: x, start }
-                                } else {
-                                    Drag::Press { x: x0, y: y0, action, edge: at_edge, at }
-                                }
-                            } else {
-                                Drag::Press { x: x0, y: y0, action, edge: at_edge, at }
-                            }
-                        }
                         // The mark that shows where the editor's view
                         // stands is dragged from where the finger took it.
                         _ if dy.abs() > slop && action == Some(Action::Edit(EditPart::Thumb)) => {
@@ -402,14 +376,6 @@ impl App {
                     self.drag = Drag::Thumb { grab };
                 }
                 Drag::Caret { field, next, .. } => self.drag = self.drag_caret(field, x, next),
-                Drag::SwipeModule { index, x0, start } => {
-                    let max = m.dp(widgets::SWIPE_ACTION_DP);
-                    self.swipe_tracker.add(now, x);
-                    self.state.module_revealed = Some(index);
-                    self.state.module_slide = motion::swipe_row(start - (x - x0), max);
-                    self.dirty = true;
-                    self.drag = Drag::SwipeModule { index, x0, start };
-                }
                 Drag::Waking => self.drag = Drag::Waking,
                 Drag::Held => self.drag = Drag::Held,
                 Drag::Idle => {}
@@ -487,40 +453,6 @@ impl App {
                     }
                 }
                 Drag::Pattern => fx.extend(self.drawn(now)),
-                Drag::SwipeModule { index, .. } => {
-                    let max = m.dp(widgets::SWIPE_ACTION_DP);
-                    let slide = self.state.module_slide;
-                    // A quick flick decides by its direction; a slow drag
-                    // decides by how far it got.
-                    let speed = -self.swipe_tracker.velocity(now);
-                    let target = if speed > m.dp(50.0) {
-                        max
-                    } else if speed < -m.dp(50.0) {
-                        0.0
-                    } else if slide > max * 0.42 {
-                        max
-                    } else {
-                        0.0
-                    };
-                    // The row keeps moving with the finger as it lifts,
-                    // then eases into place. A flick outward can stretch
-                    // against the elastic end of the row and settle back.
-                    let period = 0.42;
-                    let omega = std::f32::consts::TAU / period;
-                    let from = slide - target;
-                    let velocity = if target > 0.0 {
-                        speed.clamp(0.0, m.dp(700.0))
-                    } else {
-                        let toward = -omega * from.max(0.0) * 0.88;
-                        speed.min(0.0).max(toward)
-                    };
-                    self.module_anim = Some(ModuleAnim {
-                        index,
-                        target,
-                        spring: Spring::new(now, from, velocity, period),
-                    });
-                    self.dirty = true;
-                }
                 // Let go, the strength slider taps the motor as strongly as
                 // it was left at.
                 Drag::Slider(Slider::Vibration, _) if self.state.vibrate => fx.push(Effect::Haptic),

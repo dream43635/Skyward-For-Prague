@@ -559,39 +559,62 @@ pub fn modules(cx: &Ctx) -> Frame {
                         .root
                         .iter()
                         .map(|m| {
-                            let ver = match &m.latest {
+                            if m.author.trim().is_empty() { m.name.clone() } else { m.author.clone() }
+                        })
+                        .collect();
+                    let titles: Vec<String> = view
+                        .root
+                        .iter()
+                        .map(|m| {
+                            if m.display.trim().is_empty() {
+                                short_cn_name(&m.desc).unwrap_or_else(|| m.name.clone())
+                            } else {
+                                m.display.clone()
+                            }
+                        })
+                        .collect();
+                    let versions: Vec<String> = view
+                        .root
+                        .iter()
+                        .map(|m| {
+                            let mut ver = match &m.latest {
                                 Some(v) if v != &m.note => format!("{} → {}", m.note, v),
                                 _ => m.note.clone(),
                             };
-                            if ver.is_empty() { m.name.clone() } else { format!("{} | {}", m.name, ver) }
+                            if ver.chars().count() > 22 {
+                                ver = ver.chars().take(21).collect::<String>() + "…";
+                            }
+                            ver
                         })
                         .collect();
-                    let titles: Vec<String> = view.root.iter().map(|m| short_cn_name(&m.desc).unwrap_or_else(|| m.name.clone())).collect();
+                    let on = l.among("已开启", "已開啟", "On");
+                    let off = l.among("已关闭", "已關閉", "Off");
+                    let delete = l.pick(texts::files::DELETE);
+                    let chosen = s.asking_module.as_ref().and_then(|name| view.root.iter().position(|m| &m.name == name));
                     let rows: Vec<Row> = view
                         .root
                         .iter()
                         .enumerate()
                         .map(|(i, m)| {
-                            let row = Row::new(titles[i].as_str()).trail(Trail::Switch(m.on));
+                            let mut row = Row::new(titles[i].as_str())
+                                .lead_button(delete)
+                                .trail(Trail::Text(if m.on { on } else { off }));
+                            if !versions[i].is_empty() {
+                                row = row.tag(versions[i].as_str());
+                            }
                             if subs[i].is_empty() { row } else { row.subtitle(subs[i].as_str()) }
                         })
                         .collect();
-                    let delete = l.pick(texts::files::DELETE);
-                    let shift = s.module_revealed.filter(|_| s.module_slide > 0.0).map(|i| (i, s.module_slide));
-                    let (list, delete_hit) = widgets::swipe_list(&mut c, t, f, y, &rows, shift, delete);
-                    out.extend(list.rows.iter().enumerate().map(|(i, &rect)| Hit { rect, action: Action::ModulesRoot(i) }));
-                    // The revealed red action is added after the row's own hit,
-                    // so a touch there finds it first.
-                    if let Some((i, rect)) = delete_hit {
-                        out.push(Hit { rect, action: Action::AskDeleteModule(i) });
-                    }
-                    let mut bottom = list.bottom;
-                    if let Some(name) = &s.asking_module {
-                        let y = widgets::footnote(&mut c, t, f, bottom, &format!("{} {name}?", l.pick(texts::files::DELETE)));
-                        let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), l.pick(texts::files::DELETE), true, s.confirm);
+                    let prompt = chosen.map(|i| format!("{} {}?", delete, view.root[i].name));
+                    let list = widgets::module_list(&mut c, t, f, y, &rows, chosen, prompt.as_deref(), delete, s.confirm);
+                    out.extend(list.block.rows.iter().enumerate().map(|(i, &rect)| Hit { rect, action: Action::ModulesRoot(i) }));
+                    // Each separate button comes after its row's own hit, so a
+                    // touch on it selects this module instead of toggling it.
+                    out.extend(list.buttons.iter().enumerate().map(|(i, &rect)| Hit { rect, action: Action::AskDeleteModule(i) }));
+                    if let Some(track) = list.confirm {
                         out.push(Hit { rect: track, action: Action::Confirm(Confirm::DeleteModule) });
-                        bottom = track.y + track.h;
                     }
+                    let mut bottom = list.block.bottom;
                     let by = bottom + t.m.dp(16.0);
                     let bwid = t.m.w as f32 - t.m.margin * 2.0;
                     let bh = t.m.dp(54.0);

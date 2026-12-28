@@ -8,6 +8,10 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModuleRow {
     pub name: String,
+    /// The readable name from module.prop, when it gives one.
+    pub display: String,
+    /// Who makes the module, from module.prop, when it says.
+    pub author: String,
     pub note: String,
     pub on: bool,
     /// The newest version the module's update JSON names, once fetched.

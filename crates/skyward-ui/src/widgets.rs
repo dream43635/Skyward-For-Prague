@@ -1609,6 +1609,8 @@ pub struct Row<'a> {
     /// A WLAN fan before the title in place of an icon, lit to this many
     /// arcs of three.
     pub fan: Option<u8>,
+    /// A small danger button before the title, separate from the row's own action.
+    pub lead: Option<&'a str>,
     pub title: &'a str,
     /// A word in an outline after the title, such as a network's bands.
     pub tag: Option<&'a str>,
@@ -1619,7 +1621,11 @@ pub struct Row<'a> {
 
 impl<'a> Row<'a> {
     pub fn new(title: &'a str) -> Self {
-        Row { icon: None, fan: None, title, tag: None, sub: None, trail: Trail::Arrow, tint: None }
+        Row { icon: None, fan: None, lead: None, title, tag: None, sub: None, trail: Trail::Arrow, tint: None }
+    }
+    pub fn lead_button(mut self, label: &'a str) -> Self {
+        self.lead = Some(label);
+        self
     }
     pub fn icon(mut self, color: Rgba, icon: Icon) -> Self {
         self.icon = Some((color, icon));
@@ -1702,13 +1708,24 @@ fn fitted(c: &Canvas, face: &Face, text: &str, px: f32, max_w: f32) -> Vec<Strin
     wrap(c, face, text, px, max_w)
 }
 
+/// The width and height of the separate button before a row's title.
+fn lead_size(c: &Canvas, t: &Theme, f: &Fonts, label: &str) -> (f32, f32) {
+    let m = &t.m;
+    let text = c.text_width(&f.heading, label, m.dp(LEAD_BTN_PX));
+    let w = (text + m.dp(LEAD_BTN_PAD * 2.0)).max(m.dp(LEAD_BTN_MIN_W));
+    (w, m.dp(LEAD_BTN_H))
+}
+
 fn layout(c: &Canvas, t: &Theme, f: &Fonts, r: &Row) -> Layout {
     let m = &t.m;
     let card_w = m.w as f32 - m.margin * 2.0;
     let text_x = match (r.fan, r.icon) {
         (Some(_), _) => m.dp(FAN_TEXT_X),
         (None, Some(_)) => m.inner + m.icon + m.icon_gap,
-        (None, None) => m.inner,
+        (None, None) => match r.lead {
+            Some(label) => m.inner + lead_size(c, t, f, label).0 + m.dp(LEAD_BTN_GAP),
+            None => m.inner,
+        },
     };
     // What the row's end takes beside its value.
     let end = match r.trail {
@@ -1794,6 +1811,12 @@ fn draw_row_at(c: &mut Canvas, t: &Theme, f: &Fonts, r: &Row, lay: &Layout, top:
     }
     if let Some(level) = r.fan {
         wlan_fan(c, card_x + m.dp(FAN_CX) + dx, cy, m.dp(FAN_R), level, tone.text, tone.faint);
+    }
+    if let Some(label) = r.lead {
+        let (bw, bh) = lead_size(c, t, f, label);
+        let bx = card_x + m.inner + dx;
+        c.fill_round_rect(bx, cy - bh / 2.0, bw, bh, bh * 0.3, t.pal.danger);
+        c.text_center(&f.heading, label, bx + bw / 2.0, cy, m.dp(LEAD_BTN_PX), Rgba::rgb(255, 255, 255));
     }
     let tx = card_x + lay.text_x + dx;
     let color = r.tint.unwrap_or(tone.text);
@@ -2073,58 +2096,82 @@ fn list_toned_active(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, rows: &[Row
     Block { bottom: top + h, rows: rects }
 }
 
-/// How wide, in dp, the action uncovered by sliding a row to the left is.
-pub const SWIPE_ACTION_DP: f32 = 88.0;
+// The separate row button: a small rounded danger button, as wide as its
+// word and at least this wide, in dp.
+const LEAD_BTN_H: f32 = 36.0;
+const LEAD_BTN_MIN_W: f32 = 54.0;
+const LEAD_BTN_PAD: f32 = 11.0;
+const LEAD_BTN_GAP: f32 = 12.0;
+const LEAD_BTN_PX: f32 = 15.0;
 
-/// [`list`] with one row, `shift`, dragged left by that many pixels: its
-/// contents slide with the finger and uncover a red action at the card's
-/// right end. Returns the list and, while any of the action shows, the row
-/// and the part of it uncovered.
-pub fn swipe_list(
+/// A root module card with separate buttons before each title. The module
+/// named by `prompt` (when chosen) gets the swipe-to-confirm track directly
+/// under its own row, inside the same card.
+pub struct ModuleBlock {
+    pub block: Block,
+    /// One rect per row, at the separate button before its module info.
+    pub buttons: Vec<Rect>,
+    /// The swipe track under the chosen module, while one is chosen.
+    pub confirm: Option<Rect>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn module_list(
     c: &mut Canvas,
     t: &Theme,
     f: &Fonts,
     top: f32,
     rows: &[Row],
-    shift: Option<(usize, f32)>,
-    action_label: &str,
-) -> (Block, Option<(usize, Rect)>) {
+    chosen: Option<usize>,
+    prompt: Option<&str>,
+    confirm_label: &str,
+    progress: f32,
+) -> ModuleBlock {
     let m = &t.m;
     let lays: Vec<Layout> = rows.iter().map(|r| layout(c, t, f, r)).collect();
-    let h: f32 = lays.iter().map(|l| l.h).sum();
     let w = m.w as f32 - m.margin * 2.0;
     let tone = Tone::page(t);
+    let chosen = chosen.filter(|&i| i < rows.len() && prompt.is_some());
+    let prompt_lines: Vec<String> = prompt
+        .map(|p| wrap(c, &f.body, p, m.sub_px, w - m.inner * 2.0))
+        .unwrap_or_default();
+    let panel_h = if chosen.is_some() {
+        m.dp(12.0 + 56.0 + 12.0) + prompt_lines.len() as f32 * m.sub_pitch + m.dp(12.0)
+    } else {
+        0.0
+    };
+    let h: f32 = lays.iter().map(|l| l.h).sum::<f32>() + panel_h;
     c.fill_round_rect(m.margin, top, w, h, m.card_radius, tone.card);
     let mut y = top;
     let mut rects = Vec::new();
-    let mut hit = None;
+    let mut buttons = Vec::new();
+    let mut track_rect = None;
     for (i, (r, l)) in rows.iter().zip(&lays).enumerate() {
         let rect = Rect::new(m.margin, y, w, l.h);
         rects.push(rect);
-        match shift {
-            Some((idx, dx)) if idx == i && dx > 0.0 => {
-                let aw = m.dp(SWIPE_ACTION_DP).min(w);
-                c.fill_round_rect(m.margin, y, w, l.h, m.card_radius, t.pal.danger);
-                c.text_center(&f.body, action_label, m.margin + w - aw / 2.0, y + l.h / 2.0, m.sub_px, Rgba::rgb(255, 255, 255));
-                let visible = dx.min(aw);
-                hit = Some((idx, Rect::new(m.margin + w - visible, y, visible, l.h)));
-                // Draw the row on a canvas of its own, shifted left and cut
-                // at the card's left edge, then lay it over the red action.
-                let floor = y.floor();
-                let oy = y - floor;
-                let hh = (oy + l.h).ceil() as u32;
-                let mut rowc = Canvas::new(m.w, hh);
-                rowc.fill_round_rect(m.margin - dx, oy, w, l.h, m.card_radius, tone.card);
-                rowc.fill_rect(m.margin - dx, oy, m.card_radius + 1.0, l.h, tone.card);
-                draw_row_at(&mut rowc, t, f, r, l, oy, &tone, -dx);
-                let strip = rowc.crop(m.margin as u32, 0, w.ceil() as u32, hh);
-                c.lay(&strip, m.margin as i32, floor as i32, 1.0);
-            }
-            _ => draw_row(c, t, f, r, l, y, &tone),
+        draw_row(c, t, f, r, l, y, &tone);
+        if let Some(label) = r.lead {
+            let (bw, bh) = lead_size(c, t, f, label);
+            buttons.push(Rect::new(m.margin + m.inner, y + l.h / 2.0 - bh / 2.0, bw, bh));
         }
         y += l.h;
+        if chosen == Some(i) {
+            c.line(m.margin + m.inner, y, m.margin + w - m.inner, y, m.dp(0.7), t.pal.track);
+            let mut text_top = y + m.dp(12.0);
+            for line in &prompt_lines {
+                c.text_top(&f.body, line, m.margin + m.inner, text_top, m.sub_px, tone.value, None);
+                text_top += m.sub_pitch;
+            }
+            let track = confirm(c, t, f, text_top + m.dp(12.0), confirm_label, true, progress);
+            track_rect = Some(track);
+            y += panel_h;
+        }
     }
-    (Block { bottom: top + h, rows: rects }, hit)
+    ModuleBlock {
+        block: Block { bottom: top + h, rows: rects },
+        buttons,
+        confirm: track_rect,
+    }
 }
 
 /// Account-style card: avatar, name and detail, then optional rows. The
