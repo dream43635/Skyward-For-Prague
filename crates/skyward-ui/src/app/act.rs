@@ -390,6 +390,12 @@ impl App {
                 self.state.cd_end = None;
                 self.refresh();
             }
+            Action::ClockCountdownAdjust(delta) => {
+                self.state.cd_total = (self.state.cd_total + delta).clamp(0, 359_999);
+                self.state.cd_left = self.state.cd_total;
+                self.state.cd_end = None;
+                self.refresh();
+            }
             Action::Torch => {
                 let on = !self.state.torch_on;
                 if super::torch::set(on) {

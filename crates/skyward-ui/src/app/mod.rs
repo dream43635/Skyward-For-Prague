@@ -341,6 +341,7 @@ pub enum Action {
     ClockCountdownToggle,
     ClockCountdownReset,
     ClockCountdownSet(i64),
+    ClockCountdownAdjust(i64),
     /// Turn the torch on or off.
     Torch,
     /// Tick or untick a part of the backup, by its place in
