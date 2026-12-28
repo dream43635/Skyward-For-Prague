@@ -492,6 +492,30 @@ pub fn tools(cx: &Ctx) -> Frame {
 
 /// The modules page: the kernel modules the recovery loads at start, and
 /// the root modules Magisk, KernelSU and APatch keep, each with a switch.
+/// A short Chinese name taken from a module's description: its first clause
+/// (up to a colon, full stop, semicolon, exclamation or line break), with the
+/// literal `\n` escapes turned into spaces, cut to 14 characters. None when
+/// what is left has no Chinese in it.
+fn short_cn_name(desc: &str) -> Option<String> {
+    let clean = desc.replace("\\n", " ").replace('\n', " ");
+    let mut out = String::new();
+    for ch in clean.chars() {
+        if matches!(ch, '：' | ':' | '。' | '；' | ';' | '！' | '!' | '？' | '?' | '，' | ',') {
+            break;
+        }
+        out.push(ch);
+    }
+    let out = out.trim().trim_matches(|c: char| !c.is_alphanumeric() && !matches!(c, '（' | '(' | '【' | '[')).to_string();
+    if !out.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) {
+        return None;
+    }
+    let mut cut: String = out.chars().take(14).collect();
+    if out.chars().count() > 14 {
+        cut.push('…');
+    }
+    Some(cut)
+}
+
 pub fn modules(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = long_page(cx);
@@ -526,17 +550,21 @@ pub fn modules(cx: &Ctx) -> Frame {
                     let subs: Vec<String> = view
                         .root
                         .iter()
-                        .map(|m| match &m.latest {
-                            Some(v) if v != &m.note => format!("{} → {}", m.note, v),
-                            _ => m.note.clone(),
+                        .map(|m| {
+                            let ver = match &m.latest {
+                                Some(v) if v != &m.note => format!("{} → {}", m.note, v),
+                                _ => m.note.clone(),
+                            };
+                            if ver.is_empty() { m.name.clone() } else { format!("{} | {}", m.name, ver) }
                         })
                         .collect();
+                    let titles: Vec<String> = view.root.iter().map(|m| short_cn_name(&m.desc).unwrap_or_else(|| m.name.clone())).collect();
                     let rows: Vec<Row> = view
                         .root
                         .iter()
                         .enumerate()
                         .map(|(i, m)| {
-                            let title = if m.desc.is_empty() { m.name.as_str() } else { m.desc.as_str() }; let row = Row::new(title).trail(Trail::Switch(m.on));
+                            let row = Row::new(titles[i].as_str()).trail(Trail::Switch(m.on));
                             if subs[i].is_empty() { row } else { row.subtitle(subs[i].as_str()) }
                         })
                         .collect();
