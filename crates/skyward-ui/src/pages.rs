@@ -3485,7 +3485,7 @@ pub fn files(cx: &Ctx) -> Frame {
 /// choose one. A USB drive's page waits for one to be plugged in, and the
 /// drive's files show as soon as it is.
 pub fn choose(cx: &Ctx, place: Place) -> Frame {
-    let (s, l) = (cx.state, cx.state.lang);
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let unreadable;
     let absent = match (place, &s.usb_drive) {
         (Place::UsbDrive, None) => Some((l.pick(texts::choose::NO_USB_DRIVE), l.pick(texts::choose::CONNECT_USB_DRIVE))),
@@ -3496,7 +3496,17 @@ pub fn choose(cx: &Ctx, place: Place) -> Frame {
         _ => None,
     };
     let empty = l.pick(texts::choose::NONE);
-    listing(cx, s.folder(Screen::Choose(place)), place_name(l, place), absent, empty, Action::ChooseEntry, l.pick(texts::choose::TITLE).into())
+    let screen = Screen::Choose(place);
+    if let Some(ticked) = s.choose_ticked.as_ref() {
+        let buttons = [(l.among("取消", "取消", "Cancel"), DockButton::Plain), (l.among("安装", "安裝", "Install"), DockButton::Accent)];
+        let (canvas, rects) = widgets::dock_bar(t, f, files::page(t), None, &buttons);
+        let dock = Some(Dock { canvas, hits: hits(&rects, &[Action::ChooseCancel, Action::ChooseInstall]) });
+        let title: Cow<'static, str> = format!("{} ({})", l.pick(texts::choose::TITLE), ticked.len()).into();
+        let all = Some((widgets::Glyph::TickAll, Action::ChooseTickAll));
+        return Frame { dock, button: all, ..listing(cx, s.folder(screen), place_name(l, place), absent, empty, Action::ChooseTickEntry, title) };
+    }
+    let frame = listing(cx, s.folder(screen), place_name(l, place), absent, empty, Action::ChooseEntry, l.pick(texts::choose::TITLE).into());
+    Frame { button: Some((widgets::Glyph::TickAll, Action::ChooseTickMode)), ..frame }
 }
 
 /// A folder laid out as the stock file manager lays one out: the path as
@@ -3542,7 +3552,11 @@ pub fn row(screen: Screen, cx: &Ctx, i: usize, c: &mut Canvas) {
         Screen::Files | Screen::Choose(_) => {
             let folder = cx.state.folder(screen);
             let entries = folder.entries.as_ref().expect("a folder listed draws its rows");
-            let ticked = cx.state.ticked.as_ref().filter(|_| screen == Screen::Files).map(|ticked| ticked.contains(&entries[i].name));
+            let ticked = if screen == Screen::Files {
+                cx.state.ticked.as_ref().map(|ticked| ticked.contains(&entries[i].name))
+            } else {
+                cx.state.choose_ticked.as_ref().map(|ticked| ticked.contains(&entries[i].name))
+            };
             files::row(c, cx.t, cx.f, cx.state.lang, &entries[i], folder.listed, cx.state.zone(), ticked);
         }
         Screen::Installing => widgets::output_row(c, cx.t, cx.f, &cx.state.script_output, i),

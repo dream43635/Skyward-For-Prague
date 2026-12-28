@@ -522,6 +522,19 @@ impl App {
                 let folder = self.state.folder(screen);
                 let entry = folder.entry(i).clone();
                 let path = folder.inside(&entry.name);
+                if let Some(ticked) = self.state.choose_ticked.as_mut() {
+                    if matches!(entry.kind, FileKind::Folder { .. } | FileKind::Link { folder: true, .. }) {
+                        let scroll = self.top().1;
+                        self.state.choose_ticked = None;
+                        self.state.folder_mut(screen).leave(scroll);
+                        return vec![Effect::ReadPlace(place, path)];
+                    }
+                    if !ticked.remove(&entry.name) {
+                        ticked.insert(entry.name.clone());
+                    }
+                    self.refresh();
+                    return Vec::new();
+                }
                 match entry.kind {
                     FileKind::Folder { .. } | FileKind::Link { folder: true, .. } => {
                         let scroll = self.top().1;
@@ -531,6 +544,65 @@ impl App {
                     FileKind::File | FileKind::Link { folder: false, .. } => return self.install_file(place, path, entry.size, now),
                     FileKind::Special => unreachable!("a place lists no special files"),
                 }
+            }
+            Action::ChooseTickMode => {
+                self.state.choose_ticked = Some(BTreeSet::new());
+                self.refresh();
+            }
+            Action::ChooseTickEntry(i) => {
+                let screen = self.screen();
+                let Screen::Choose(_) = screen else { unreachable!("only a place's folder is chosen in") };
+                let name = self.state.folder(screen).entry(i).name.clone();
+                let ticked = self.state.choose_ticked.as_mut().expect("an entry is ticked while the folder is ticking");
+                if !ticked.remove(&name) {
+                    ticked.insert(name);
+                }
+                self.refresh();
+            }
+            Action::ChooseCancel => {
+                self.state.choose_ticked = None;
+                self.refresh();
+            }
+            Action::ChooseTickAll => {
+                let screen = self.screen();
+                let Screen::Choose(_) = screen else { unreachable!("only a place's folder is chosen in") };
+                let files: Vec<String> = self
+                    .state
+                    .folder(screen)
+                    .entries
+                    .as_ref()
+                    .expect("entries are ticked in a folder that was read")
+                    .iter()
+                    .filter(|e| matches!(e.kind, FileKind::File | FileKind::Link { folder: false, .. }))
+                    .map(|e| e.name.clone())
+                    .collect();
+                let ticked = self.state.choose_ticked.as_mut().expect("entries are ticked in the ticking mode");
+                if files.iter().all(|n| ticked.contains(n)) {
+                    ticked.clear();
+                } else {
+                    ticked.extend(files);
+                }
+                self.refresh();
+            }
+            Action::ChooseInstall => {
+                let screen = self.screen();
+                let Screen::Choose(place) = screen else { unreachable!("only a place's folder is chosen in") };
+                let files: Vec<(String, u64)> = {
+                    let folder = self.state.folder(screen);
+                    let entries = folder.entries.as_ref().expect("entries are ticked in a folder that was read");
+                    let ticked = self.state.choose_ticked.as_ref().expect("entries are ticked in the ticking mode");
+                    entries
+                        .iter()
+                        .filter(|e| ticked.contains(&e.name))
+                        .map(|e| (folder.inside(&e.name), e.size))
+                        .collect()
+                };
+                if files.is_empty() {
+                    self.say(l.pick(texts::toast::CHOOSE_ENTRIES), now);
+                    return Vec::new();
+                }
+                self.state.choose_ticked = None;
+                return self.install_files(place, files, now);
             }
             Action::OpenAncestor(depth) => {
                 let screen = self.screen();

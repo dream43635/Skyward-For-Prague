@@ -337,6 +337,14 @@ impl App {
         self.install_named(source, name, size, Effect::InstallPath(path), now)
     }
 
+    /// Install the files `(path, size)` of `place` one after another, the
+    /// first starting as a file chosen in the place starts.
+    pub(super) fn install_files(&mut self, place: Place, files: Vec<(String, u64)>, now: u64) -> Vec<Effect> {
+        let Some((first, size)) = files.first().map(|(p, s)| (p.clone(), *s)) else { return Vec::new() };
+        let name = file_name(&first);
+        self.install_named(Source::File(place), name, size, Effect::InstallFiles(place, files), now)
+    }
+
     /// Install the file `name` of `size` bytes from `source`, `start` asking
     /// the runtime to, its page following how it goes; one install at a
     /// time.

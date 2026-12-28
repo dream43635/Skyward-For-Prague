@@ -393,6 +393,16 @@ pub enum Action {
     /// Open the entry at this place in a place's folder: a folder to look
     /// in, or the file to install.
     ChooseEntry(usize),
+    /// Tick or untick an entry of a place's folder, to install several.
+    ChooseTickEntry(usize),
+    /// Start ticking entries of a place's folder to install several.
+    ChooseTickMode,
+    /// Tick every installable file of the place's folder, or none.
+    ChooseTickAll,
+    /// Install the entries ticked in a place's folder, one after another.
+    ChooseInstall,
+    /// Stop ticking the entries of a place's folder.
+    ChooseCancel,
     /// Go up to the folder this many levels below the top of the list
     /// shown, by its place in the path shown over the list.
     OpenAncestor(usize),
@@ -573,6 +583,8 @@ pub enum Effect {
     /// Start installing the file at this path from the top of a place,
     /// telling how it goes as [`Effect::Sideload`] does.
     InstallFile(Place, String),
+    /// Install these files of a place one after another: `(path, size)` each.
+    InstallFiles(Place, Vec<(String, u64)>),
     /// Start installing the file at this full path, opened in the file
     /// manager, telling how it goes as [`Effect::Sideload`] does.
     InstallPath(String),

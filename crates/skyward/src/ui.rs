@@ -1390,6 +1390,9 @@ struct Pages<'a> {
     leave: Target,
     leave_at: Option<u64>,
     installer: Option<Installer>,
+    /// Files picked together to install, after the one being installed:
+    /// `(place, path)`, in the order they were listed.
+    install_queue: VecDeque<(Place, String)>,
     /// The install the system asked for, until the data partition it is in
     /// opens, or the user whose own files hold it unlocks them.
     pending: Option<Pending>,
@@ -1725,6 +1728,7 @@ impl<'a> Pages<'a> {
             leave_at: None,
             request,
             installer: None,
+            install_queue: VecDeque::new(),
             pending: None,
             rescue_leaves: None,
             eraser: None,
@@ -2364,6 +2368,17 @@ impl Pages<'_> {
             if finished {
                 self.installer = None;
                 self.sideloading = false;
+                // Files picked together go in one after another: a file that
+                // went in is followed by the next one ticked. One that failed
+                // ends the run, and so does a phone wiping after it.
+                if !installed || wipe_after || script_cache {
+                    self.install_queue.clear();
+                } else if !matches!(self.request.work, Work::Sideload { .. } | Work::Update(_) | Work::Rescue)
+                    && let Some((place, path)) = self.install_queue.pop_front()
+                {
+                    self.installer = Some(Installer::open(in_place(place, &path), detach(self.programs.to_vec()), install_options(&self.app))?);
+                    continue;
+                }
                 // A sideload or an update the system asked for is done
                 // with however it went, and so is rescue, once its page
                 // is left or the computer asks the phone to leave. A
@@ -3137,7 +3152,16 @@ impl Pages<'_> {
             }
             Effect::InstallFile(place, path) => {
                 if self.may_install(now)? {
+                    self.install_queue.clear();
                     self.installer = Some(Installer::open(in_place(place, &path), detach(self.programs.to_vec()), install_options(&self.app))?);
+                }
+            }
+            Effect::InstallFiles(place, files) => {
+                if self.may_install(now)? {
+                    self.install_queue = files.into_iter().map(|(path, _)| (place, path)).collect();
+                    if let Some((place, path)) = self.install_queue.pop_front() {
+                        self.installer = Some(Installer::open(in_place(place, &path), detach(self.programs.to_vec()), install_options(&self.app))?);
+                    }
                 }
             }
             Effect::InstallPath(path) => {

@@ -214,6 +214,9 @@ pub struct State {
     /// file manager has its entries ticked to copy, move or delete several
     /// at once.
     pub ticked: Option<BTreeSet<String>>,
+    /// The entries of a place's folder ticked to be installed one after
+    /// another, by name, while its files are picked in several.
+    pub choose_ticked: Option<BTreeSet<String>>,
     /// The list of what can be done in the folder shown is open under the
     /// round button that opens it.
     pub folder_menu: bool,
@@ -392,6 +395,7 @@ impl Default for State {
             erase: Erase::default(),
             asked: Asked::default(),
             ticked: None,
+            choose_ticked: None,
             folder_menu: false,
             clip: None,
             new_name: Line::default(),
