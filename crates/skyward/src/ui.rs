@@ -1,3 +1,39 @@
+#[derive(Debug)]
+enum ModuleUpdate {
+    Finished(Vec<(String, String)>),
+}
+
+/// Fetch each root module's updateJson in the background, one after another,
+/// and report the versions that came back.
+fn start_module_updates(servers: Servers) -> Result<skyward_sys::worker::Worker<ModuleUpdate>> {
+    skyward_sys::worker::Worker::start("module-updates", move |teller| {
+        let mut found = Vec::new();
+        let agent = skyward_net::http::agent(servers, None);
+        if let Ok(entries) = fs::read_dir("/data/adb/modules") {
+            for e in entries.flatten() {
+                let path = e.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let name = e.file_name().to_string_lossy().into_owned();
+                let prop = fs::read_to_string(path.join("module.prop")).unwrap_or_default();
+                let Some(url) = prop.lines().find_map(|l| l.strip_prefix("updateJson=")).map(|s| s.trim().to_string()) else {
+                    continue;
+                };
+                if let Ok(mut resp) = agent.get(&url).header("User-Agent", "Skyward").call() {
+                    if let Ok(text) = resp.body_mut().read_to_string() {
+                        if let Some(ver) = json_version(&text) {
+                            found.push((name, ver));
+                        }
+                    }
+                }
+            }
+        }
+        teller.tell(ModuleUpdate::Finished(found));
+    })
+}
+
+
 use crate::backup;
 use crate::decrypt::{self, Decryptor};
 use crate::filework;
@@ -1422,6 +1458,7 @@ struct Pages<'a> {
     auto_at: Option<u64>,
     /// Work on whole partitions under way.
     part_worker: Option<partwork::Worker>,
+    module_updates: Option<skyward_sys::worker::Worker<ModuleUpdate>>,
     /// Copying, moving or deleting under way.
     worker: Option<filework::Worker>,
     /// Giving the data partition's files their SELinux labels under way.
@@ -1741,6 +1778,7 @@ impl<'a> Pages<'a> {
             auto_tries: 0,
             auto_at: None,
             part_worker: None,
+            module_updates: None,
             worker: None,
             relabeler: None,
             backuper: None,
@@ -1982,6 +2020,7 @@ impl<'a> Pages<'a> {
         self.files_told(now)?;
         self.relabel_told(now);
         self.parts_told(now)?;
+        self.modules_told();
         self.backup_told(now);
         self.merge_told(now)?;
         self.systems_told(now)?;
@@ -2225,6 +2264,9 @@ impl<'a> Pages<'a> {
         }
         if let Some(s) = &self.systems_worker {
             fds.push(s.fd());
+        }
+        if let Some(m) = &self.module_updates {
+            fds.push(m.fd());
         }
         fds.push(self.readings.fd());
         wait(&fds, timeout)
@@ -2545,6 +2587,27 @@ impl Pages<'_> {
         }
         if relabeled {
             self.relabeler = None;
+        }
+    }
+
+    /// What the online module check told: each module found with a newer version.
+    fn modules_told(&mut self) {
+        let told = self.module_updates.as_ref().map(|w| w.events()).unwrap_or_default();
+        for ev in told {
+            match ev {
+                ModuleUpdate::Finished(found) => {
+                    let mut view = self.modules();
+                    if let Ok(v) = &mut view {
+                        for m in &mut v.root {
+                            if let Some((_, ver)) = found.iter().find(|(n, _)| *n == m.name) {
+                                m.latest = Some(ver.clone());
+                            }
+                        }
+                    }
+                    self.app.set_modules(view);
+                    self.module_updates = None;
+                }
+            }
         }
     }
 
@@ -3421,24 +3484,14 @@ impl Pages<'_> {
             }
             Effect::EnterRecovery => self.enter_recovery()?,
             Effect::CheckModuleUpdates => {
-                let mut view = self.modules();
-                if let Ok(v) = &mut view {
-                    let agent = skyward_net::http::agent(self.servers.clone(), self.proxied().as_ref());
-                    for m in &mut v.root {
-                        let prop = fs::read_to_string(Path::new("/data/adb/modules").join(&m.name).join("module.prop")).unwrap_or_default();
-                        let url = prop.lines().find_map(|l| l.strip_prefix("updateJson=")).map(|s| s.trim().to_string());
-                        if let Some(url) = url {
-                            if let Ok(mut resp) = agent.get(&url).header("User-Agent", "Skyward").call() {
-                                if let Ok(text) = resp.body_mut().read_to_string() {
-                                    if let Some(ver) = json_version(&text) {
-                                        m.latest = Some(ver);
-                                    }
-                                }
-                            }
+                if self.module_updates.is_none() {
+                    match start_module_updates(self.servers.clone()) {
+                        Ok(w) => self.module_updates = Some(w),
+                        Err(e) => {
+                            let _ = skyward_sys::kmsg(&format!("module update check could not start: {e:#}"));
                         }
                     }
                 }
-                self.app.set_modules(view);
             }
             Effect::FileTransfer(on) => self.file_transfer(on, now)?,
             Effect::Adb(on) => self.adb(on, now)?,
