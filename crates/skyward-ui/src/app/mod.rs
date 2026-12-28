@@ -53,6 +53,7 @@ mod install;
 mod keys;
 mod manager;
 mod mount;
+mod modules;
 mod nav;
 mod power;
 mod prefs;
@@ -81,6 +82,7 @@ pub use frame::*;
 pub use install::*;
 pub use manager::*;
 pub use mount::*;
+pub use modules::*;
 pub use prefs::*;
 pub use reboot::*;
 pub use relabel::*;
@@ -222,6 +224,9 @@ pub enum Screen {
     Wlan,
     /// The password of the network chosen, typed on the screen's keyboard.
     WlanPassword,
+    /// The kernel modules and the root modules of the phone, each with a
+    /// switch.
+    Modules,
     /// The network joined, and the address and the rest it gave.
     WlanNetwork,
     /// The proxy the network's traffic goes through, typed on the screen's
@@ -296,6 +301,10 @@ pub enum Action {
     Slider(Slider),
     /// Mount or unmount the mount page's partition at this index.
     MountToggle(usize),
+    /// Switch the kernel module the page lists at this place on or off.
+    ModulesKernel(usize),
+    /// Switch the root module the page lists at this place on or off.
+    ModulesRoot(usize),
     /// A swipe-to-confirm track; dragging the knob to the far end confirms.
     Confirm(Confirm),
     /// The pattern grid on the unlock page.
@@ -564,6 +573,13 @@ pub enum Effect {
     Cancel,
     /// Read the slot's partitions for the mount page, which has just opened.
     ReadMounts,
+    /// Read the kernel modules and the root modules for the modules page,
+    /// telling them with [`App::set_modules`].
+    ReadModules,
+    /// Load a kernel module, or unload it.
+    KernelModule { name: String, on: bool },
+    /// Enable a root module, or disable it.
+    RootModule { name: String, on: bool },
     /// Read what the boot control holds of the slots, telling it with
     /// [`App::set_boot_slots`].
     ReadSlots,

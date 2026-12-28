@@ -104,6 +104,16 @@ impl App {
                 let base = row.base.clone();
                 return vec![if row.mounted { Effect::Unmount(base) } else { Effect::Mount(base) }];
             }
+            Action::ModulesKernel(i) => {
+                let view = self.state.modules.as_ref().expect("the page lists modules").as_ref().expect("the modules were read");
+                let row = &view.kernel[i];
+                return vec![Effect::KernelModule { name: row.name.clone(), on: !row.on }];
+            }
+            Action::ModulesRoot(i) => {
+                let view = self.state.modules.as_ref().expect("the page lists modules").as_ref().expect("the modules were read");
+                let row = &view.root[i];
+                return vec![Effect::RootModule { name: row.name.clone(), on: !row.on }];
+            }
             Action::RebootTarget(i) => {
                 self.state.reboot = i;
                 // What emergency download does stands above its control,

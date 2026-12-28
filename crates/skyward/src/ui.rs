@@ -2271,6 +2271,51 @@ impl<'a> Pages<'a> {
     fn mounts(&self) -> Result<Vec<skyward_ui::app::MountRow>, String> {
         read_mounts(self.programs).map_err(|e| format!("{e:#}"))
     }
+
+    /// The kernel modules the recovery loads and the root modules kept in
+    /// /data/adb/modules, for the modules page.
+    fn modules(&self) -> Result<skyward_ui::app::ModulesView, String> {
+        let mut loaded = std::collections::HashSet::new();
+        if let Ok(text) = fs::read_to_string("/proc/modules") {
+            for line in text.lines() {
+                if let Some(name) = line.split_whitespace().next() {
+                    loaded.insert(name.replace('-', "_"));
+                }
+            }
+        }
+        let kernel = self
+            .cfg
+            .modules
+            .load
+            .iter()
+            .map(|name| skyward_ui::app::ModuleRow { name: name.clone(), note: String::new(), on: loaded.contains(name.as_str()) })
+            .collect();
+        let mut root = Vec::new();
+        let mut root_error = None;
+        match fs::read_dir("/data/adb/modules") {
+            Ok(entries) => {
+                for e in entries.flatten() {
+                    let path = e.path();
+                    if !path.is_dir() {
+                        continue;
+                    }
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    let mut note = String::new();
+                    if let Ok(prop) = fs::read_to_string(path.join("module.prop")) {
+                        for line in prop.lines() {
+                            if let Some(v) = line.strip_prefix("version=") {
+                                note = v.trim().to_string();
+                            }
+                        }
+                    }
+                    root.push(skyward_ui::app::ModuleRow { name, note, on: !path.join("disable").exists() });
+                }
+                root.sort_by(|a, b| a.name.cmp(&b.name));
+            }
+            Err(e) => root_error = Some(format!("{e}")),
+        }
+        Ok(skyward_ui::app::ModulesView { kernel, root, root_error })
+    }
 }
 
 /// What the work under way told since the last turn, each kind of work
@@ -3297,6 +3342,34 @@ impl Pages<'_> {
                     self.app.mount_failed(MountFailure { mounting: false, base, detail: format!("{e:#}") });
                 }
                 self.app.set_mounts(self.mounts());
+            }
+            Effect::ReadModules => {
+                let view = self.modules();
+                self.app.set_modules(view);
+            }
+            Effect::KernelModule { name, on } => {
+                let outcome = if on {
+                    let dirs = self.cfg.modules.sources.iter().map(|s| skyward_modules::source_dir(s)).collect::<Result<Vec<_>>>()?;
+                    skyward_modules::load(&dirs, &[name.clone()]).map(|_| ())
+                } else {
+                    let c = std::ffi::CString::new(name.as_str()).map_err(|e| anyhow::anyhow!("{e}"))?;
+                    let r = unsafe { libc::syscall(libc::SYS_delete_module, c.as_ptr(), libc::O_NONBLOCK) };
+                    if r == 0 { Ok(()) } else { Err(anyhow::anyhow!("{}", std::io::Error::last_os_error())) }
+                };
+                if let Err(e) = outcome {
+                    let _ = skyward_sys::kmsg(&format!("module {name}: {e:#}"));
+                }
+                let view = self.modules();
+                self.app.set_modules(view);
+            }
+            Effect::RootModule { name, on } => {
+                let path = Path::new("/data/adb/modules").join(&name).join("disable");
+                let outcome = if on { fs::remove_file(&path) } else { fs::write(&path, b"") };
+                if let Err(e) = outcome {
+                    let _ = skyward_sys::kmsg(&format!("root module {name}: {e:#}"));
+                }
+                let view = self.modules();
+                self.app.set_modules(view);
             }
             Effect::EnterRecovery => self.enter_recovery()?,
             Effect::FileTransfer(on) => self.file_transfer(on, now)?,

@@ -87,6 +87,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Calculator => calculator(cx),
         Screen::Clock => clock(cx),
         Screen::Tools => tools(cx),
+        Screen::Modules => modules(cx),
         Screen::Files => files(cx),
         Screen::FileInfo => file_info(cx),
         Screen::Permissions => permissions(cx),
@@ -476,14 +477,72 @@ pub fn tools(cx: &Ctx) -> Frame {
             } else {
                 l.among("关", "關", "Off")
             })),
+        Row::new(l.among("模块管理", "模組管理", "Modules")).icon(PURPLE, Icon::Gear),
     ]);
     let out = hits(&list.rows, &[
         Action::Open(Screen::Files),
         Action::Open(Screen::Calculator),
         Action::Open(Screen::Clock),
         Action::Torch,
+        Action::Open(Screen::Modules),
     ]);
     Frame::new(t, c, out, l.among("工具", "工具", "Tools"), top)
+}
+
+/// The modules page: the kernel modules the recovery loads at start, and
+/// the root modules Magisk, KernelSU and APatch keep, each with a switch.
+pub fn modules(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let bottom = match &s.modules {
+        None => widgets::section_first(&mut c, t, f, top, l.among("模块", "模組", "Modules")),
+        Some(Err(why)) => {
+            let y = widgets::list(&mut c, t, f, top, &[Row::new(l.among("读取失败", "讀取失敗", "Could not read")).trail(Trail::None)]).bottom;
+            widgets::footnote(&mut c, t, f, y, why)
+        }
+        Some(Ok(view)) => {
+            let y = widgets::section_first(&mut c, t, f, top, l.among("内核模块", "核心模組", "Kernel modules"));
+            let y = if view.kernel.is_empty() {
+                widgets::list(&mut c, t, f, y, &[Row::new(l.among("没有要加载的内核模块", "沒有要載入的核心模組", "No kernel modules to load")).trail(Trail::None)]).bottom
+            } else {
+                let rows: Vec<Row> = view.kernel.iter().map(|m| Row::new(&m.name).trail(Trail::Switch(m.on))).collect();
+                let list = widgets::list(&mut c, t, f, y, &rows);
+                out.extend(list.rows.iter().enumerate().map(|(i, &rect)| Hit { rect, action: Action::ModulesKernel(i) }));
+                list.bottom
+            };
+            let y = widgets::section_first(&mut c, t, f, y + t.m.card_gap, l.among("Root 模块", "Root 模組", "Root modules"));
+            let y = match &view.root_error {
+                Some(why) => {
+                    let y = widgets::list(&mut c, t, f, y, &[Row::new(l.among("无法读取", "無法讀取", "Unreadable")).trail(Trail::None)]).bottom;
+                    widgets::footnote(&mut c, t, f, y, why)
+                }
+                None if view.root.is_empty() => {
+                    widgets::list(&mut c, t, f, y, &[Row::new(l.among("没有 Root 模块", "沒有 Root 模組", "No root modules")).trail(Trail::None)]).bottom
+                }
+                None => {
+                    let rows: Vec<Row> = view
+                        .root
+                        .iter()
+                        .map(|m| {
+                            let row = Row::new(&m.name).trail(Trail::Switch(m.on));
+                            if m.note.is_empty() { row } else { row.subtitle(m.note.as_str()) }
+                        })
+                        .collect();
+                    let list = widgets::list(&mut c, t, f, y, &rows);
+                    out.extend(list.rows.iter().enumerate().map(|(i, &rect)| Hit { rect, action: Action::ModulesRoot(i) }));
+                    list.bottom
+                }
+            };
+            widgets::footnote(&mut c, t, f, y, l.among(
+                "内核模块开关：立即加载/卸载；Root 模块开关：写入或删除 disable 文件，重启后生效。",
+                "核心模組開關：立即載入/卸載；Root 模組開關：寫入或刪除 disable 檔，重新啟動後生效。",
+                "Kernel module switches load or unload now; root module switches write or remove the disable file, taking effect after a restart.",
+            ))
+        }
+    };
+    Frame::new(t, fit(c, t, bottom), out, l.among("模块管理", "模組管理", "Modules"), top)
 }
 
 /// A clock: the time and today's date. The page is redrawn when the minute

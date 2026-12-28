@@ -118,6 +118,9 @@ pub struct State {
     /// The mount page's partitions, as the runtime last read them, or why
     /// it could not.
     pub mounts: Result<Vec<MountRow>, String>,
+    /// The modules page's modules, as the runtime last read them, or why
+    /// it could not.
+    pub modules: Option<Result<ModulesView, String>>,
     pub mount_failure: Option<MountFailure>,
     /// Which of [`BACKUP_PARTS`] a backup takes.
     pub backup: [bool; 5],
@@ -331,7 +334,8 @@ impl Default for State {
             skyward_update_partition: false,
             keep_recovery: true,
             reflash: None,
-            mounts: Ok(Vec::new()),
+        mounts: Ok(Vec::new()),
+        modules: None,
             mount_failure: None,
             backup: [true, true, false, false, true],
             backup_to: Place::Storage,

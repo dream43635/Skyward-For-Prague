@@ -44,7 +44,7 @@ pub(super) fn sidebar_section(screen: Screen, of_restore: bool) -> Option<Screen
         | Screen::SkywardUpdate => Some(Screen::Settings),
         Screen::Reboot => Some(Screen::Reboot),
         Screen::Home | Screen::Search | Screen::Fastboot | Screen::CantStart | Screen::Unhandled => None,
-        Screen::Tools | Screen::Calculator | Screen::Clock => None,
+        Screen::Tools | Screen::Calculator | Screen::Clock | Screen::Modules => None,
     }
 }
 
