@@ -52,6 +52,9 @@ pub struct Ctx<'a> {
     /// The part of the page to draw; all of it if none is given. The page
     /// is laid out whole either way.
     pub band: Option<Band>,
+    /// Height already measured for this page. Later bands of a long page
+    /// must use it too, so they can join the canvas drawn first.
+    pub page_height: Option<u32>,
 }
 
 /// Rows `rows` of a page, and of them the columns `cols`, each from the
@@ -185,6 +188,7 @@ const REBOOT_TARGETS: [(Text, Option<Text>); 6] = [
 /// asks to be drawn.
 fn sheet(cx: &Ctx, h: u32, bg: Rgba) -> Canvas {
     let w = cx.t.m.w;
+    let h = cx.page_height.unwrap_or(h);
     let Band { rows, cols } = cx.band.unwrap_or(Band { rows: (0, h), cols: (0, w) });
     Canvas::band(w, h, rows.0..rows.1, cols.0..cols.1, bg)
 }

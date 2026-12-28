@@ -623,9 +623,10 @@ impl Canvas {
             .collect()
     }
 
-    /// Drop everything below row `h`, for pages measured after drawing.
+    /// Set the height to `h`, dropping everything below it, for pages measured
+    /// after drawing. A long page starts on a scratch canvas a few screens
+    /// tall; measured content past its end must still make the page taller.
     pub fn crop_height(mut self, h: u32) -> Canvas {
-        let h = h.min(self.h);
         let held = self.held();
         self.data.truncate((self.span * (h.clamp(held.start, held.end) - held.start) * 4) as usize);
         self.top = self.top.min(h);
