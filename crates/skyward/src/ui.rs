@@ -143,7 +143,17 @@ fn read_apps() -> Result<skyward_ui::app::AppsView, String> {
         }
         let size = dirs.iter().map(|d| directory_size(d)).sum();
         let system = shipped_package(package, fields[4], fields.last().copied().unwrap_or(""));
-        rows.push(skyward_ui::app::AppRow { package: package.to_string(), label: package.to_string(), size, system });
+        let label = dirs
+            .iter()
+            .map(|dir| dir.join("base.apk"))
+            .find(|apk| apk.is_file())
+            .and_then(|apk| crate::apklabel::cached_app_label(&apk));
+        rows.push(skyward_ui::app::AppRow {
+            package: package.to_string(),
+            label: label.unwrap_or_else(|| package.to_string()),
+            size,
+            system,
+        });
     }
     rows.sort_by(|a, b| (a.system, &a.label).cmp(&(b.system, &b.label)));
     Ok(skyward_ui::app::AppsView { apps: rows })
@@ -1552,6 +1562,12 @@ enum AutoSkyward {
 
 /// The pages, and all the loop that runs them holds from one turn to the
 /// next: the panel and what is drawn on it, what the phone tells of
+/// Progress of the background reader that gives installed packages their
+/// readable names. Rows are usable with their package names straight away.
+enum AppLabelsMessage {
+    Labels(Vec<(String, String)>),
+}
+
 /// itself, the request from misc, and the work under way, each on a thread
 /// of its own.
 struct Pages<'a> {
@@ -1652,6 +1668,10 @@ struct Pages<'a> {
     auto_at: Option<u64>,
     /// Work on whole partitions under way.
     part_worker: Option<partwork::Worker>,
+    /// Names read from APKs on a thread of their own, so opening the apps
+    /// page or scrolling it never waits for a large package.
+    app_labels: Option<std::sync::mpsc::Receiver<AppLabelsMessage>>,
+    app_labels_started: bool,
     module_updates: Option<skyward_sys::worker::Worker<ModuleUpdate>>,
     /// Copying, moving or deleting under way.
     worker: Option<filework::Worker>,
@@ -1972,6 +1992,8 @@ impl<'a> Pages<'a> {
             auto_tries: 0,
             auto_at: None,
             part_worker: None,
+            app_labels: None,
+            app_labels_started: false,
             module_updates: None,
             worker: None,
             relabeler: None,
@@ -2225,6 +2247,7 @@ impl<'a> Pages<'a> {
         self.auto_skyward_check(now)?;
         self.decrypt_told(now)?;
         self.shell_told()?;
+        self.app_labels_told();
         self.take_in(drive_told, now)?;
         self.offer_storage(now)
     }
@@ -3320,6 +3343,78 @@ impl Pages<'_> {
         }
         Ok(())
     }
+
+    /// Start reading application names off the page thread. The APKs are
+    /// visited a few at a time at a lower CPU priority; the list appears
+    /// at once with package names and fills in its readable names as they
+    /// arrive. Once one has been cached it is never opened again.
+    fn start_app_labels(&mut self) {
+        if self.app_labels_started {
+            return;
+        }
+        self.app_labels_started = true;
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.app_labels = Some(rx);
+        let spawned = std::thread::Builder::new().name("skyward-app-labels".into()).spawn(move || {
+            // Keep the recovery's drawing and touch handling ahead of this.
+            unsafe {
+                libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+            }
+            let mut batch = Vec::new();
+            let mut apps = app_directories();
+            apps.sort_by(|a, b| a.0.cmp(&b.0));
+            for (package, dir) in apps {
+                let apk = dir.join("base.apk");
+                if apk.is_file() {
+                    if let Some(label) = crate::apklabel::app_label(&apk) {
+                        batch.push((package, label));
+                    }
+                }
+                if !batch.is_empty() {
+                    if tx.send(AppLabelsMessage::Labels(std::mem::take(&mut batch))).is_err() {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+            }
+            if !batch.is_empty() {
+                let _ = tx.send(AppLabelsMessage::Labels(batch));
+            }
+        });
+        if spawned.is_err() {
+            self.app_labels = None;
+            self.app_labels_started = false;
+        }
+    }
+
+    /// Take whatever names the background reader has finished. The rows
+    /// keep their order while names arrive, then sort by their new names
+    /// once the reader is done.
+    fn app_labels_told(&mut self) {
+        let mut labels = Vec::new();
+        let mut done = false;
+        if let Some(rx) = &self.app_labels {
+            loop {
+                match rx.try_recv() {
+                    Ok(AppLabelsMessage::Labels(batch)) => labels.extend(batch),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        done = true;
+                        break;
+                    }
+                }
+            }
+        } else {
+            return;
+        }
+        if !labels.is_empty() {
+            self.app.set_app_labels(&labels, false);
+        }
+        if done {
+            self.app_labels = None;
+            self.app.set_app_labels(&[], true);
+        }
+    }
 }
 
 /// What comes in to the pages, and what they ask for in answer.
@@ -3656,6 +3751,7 @@ impl Pages<'_> {
             }
             Effect::ReadApps => {
                 self.app.set_apps(read_apps());
+                self.start_app_labels();
             }
             Effect::UninstallApp { package } => {
                 let outcome = match read_apps() {

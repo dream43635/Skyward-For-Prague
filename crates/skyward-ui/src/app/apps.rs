@@ -47,4 +47,20 @@ impl App {
         let package = self.state.asking_app.as_deref()?;
         view.apps.iter().find(|a| a.package == package && !a.system)
     }
+
+    /// Readable names have arrived from the background reader. With `done`
+    /// the list settles into its final, name-sorted order.
+    pub fn set_app_labels(&mut self, labels: &[(String, String)], done: bool) {
+        if let Some(Ok(view)) = &mut self.state.apps {
+            for (package, label) in labels {
+                if let Some(row) = view.apps.iter_mut().find(|a| &a.package == package) {
+                    row.label.clone_from(label);
+                }
+            }
+            if done {
+                view.apps.sort_by(|a, b| (a.system, &a.label).cmp(&(b.system, &b.label)));
+            }
+        }
+        self.refresh();
+    }
 }
