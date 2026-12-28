@@ -1352,6 +1352,7 @@ struct Pages<'a> {
     /// Keeps the file of the WLAN networks joined as the settings' is kept.
     networks: Keeper<SavedNetworks>,
     shown_clock: String,
+    shown_second: i64,
     /// The page shown first, until it has been told it shows.
     arriving: Option<Incoming>,
     /// The readings are taken again on a thread of their own; those taken
@@ -1707,6 +1708,7 @@ impl<'a> Pages<'a> {
             keeper,
             networks,
             shown_clock: String::new(),
+            shown_second: 0,
             arriving: Some(Incoming::Arrived),
             readings,
             read_at,
@@ -2008,6 +2010,12 @@ impl<'a> Pages<'a> {
         if time != self.shown_clock {
             self.shown_clock = time;
             self.app.redraw();
+        }
+        if unix != self.shown_second {
+            self.shown_second = unix;
+            if self.app.state.sw_start.is_some() || self.app.state.cd_end.is_some() {
+                self.app.redraw();
+            }
         }
         Ok(())
     }

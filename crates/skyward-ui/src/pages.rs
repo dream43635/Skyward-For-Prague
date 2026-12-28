@@ -565,29 +565,94 @@ pub fn modules(cx: &Ctx) -> Frame {
     Frame::new(t, fit(c, t, bottom), out, l.among("模块管理", "模組管理", "Modules"), top)
 }
 
-/// A clock: the time and today's date. The page is redrawn when the minute
-/// turns (see `read_clock`), so the time is shown to the minute.
+/// A clock: the time and today's date, a countdown and a stopwatch, picked
+/// with the three tabs at the top. The page is redrawn when the minute turns
+/// (see `read_clock`), and every second while a timer runs.
 pub fn clock(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = page(cx);
     let top = t.m.content_top;
     let w = t.m.w as f32;
+    let margin = t.m.margin;
+    let tab = s.clock_tab.min(2);
+    let mut out: Vec<Hit> = Vec::new();
 
-    let time = fmt::clock(s.now, s.zone());
+    let names = [l.among("时钟", "時鐘", "Clock"), l.among("倒计时", "倒計時", "Timer"), l.among("秒表", "碼錶", "Stopwatch")];
+    let gap = t.m.dp(12.0);
+    let bw = (w - margin * 2.0 - gap * 2.0) / 3.0;
+    let bh = t.m.dp(48.0);
+    let by = top + t.m.dp(4.0);
+    for (i, name) in names.iter().enumerate() {
+        let x = margin + i as f32 * (bw + gap);
+        let on = i as u8 == tab;
+        c.fill_round_rect(x, by, bw, bh, bh * 0.5, if on { t.pal.accent } else { t.pal.card });
+        let px = c.fitting(&f.body, name, t.m.dp(20.0), bw * 0.8);
+        let ink = if on { Rgba::rgb(0xff, 0xff, 0xff) } else { t.pal.text };
+        c.text_center(&f.body, name, x + bw / 2.0, by + bh / 2.0, px, ink);
+        out.push(Hit { rect: Rect::new(x, by, bw, bh), action: Action::ClockTab(i as u8) });
+    }
 
-    let face = (top + t.m.dp(150.0)).min(t.m.h as f32 * 0.40);
-    let px = c.fitting(&f.display, &time, t.m.dp(112.0), w - t.m.margin * 2.0);
-    c.text_center(&f.display, &time, w / 2.0, face, px, t.pal.text);
-    c.text_center_in(
-        &f.body,
-        &fmt::date(l, s.now, s.zone()),
-        w / 2.0,
-        face + t.m.dp(76.0),
-        t.m.dp(22.0),
-        t.pal.subtitle,
-        w - t.m.margin * 2.0,
-    );
-    Frame::new(t, c, Vec::new(), l.among("时钟", "時鐘", "Clock"), top)
+    let (text, sub): (String, String) = match tab {
+        1 => {
+            let left = s.cd_end.map(|e| (e - s.unix).max(0)).unwrap_or(s.cd_left.max(0));
+            (duration(left), l.among("倒计时", "倒計時", "Timer").to_string())
+        }
+        2 => {
+            let secs = (s.sw_base + s.sw_start.map(|st| (s.unix - st).max(0)).unwrap_or(0)).max(0);
+            (duration(secs), l.among("秒表", "碼錶", "Stopwatch").to_string())
+        }
+        _ => (fmt::clock(s.now, s.zone()), fmt::date(l, s.now, s.zone())),
+    };
+    let face = (top + t.m.dp(250.0)).min(t.m.h as f32 * 0.46);
+    let px = c.fitting(&f.display, &text, t.m.dp(112.0), w - margin * 2.0);
+    c.text_center(&f.display, &text, w / 2.0, face, px, t.pal.text);
+    c.text_center_in(&f.body, &sub, w / 2.0, face + t.m.dp(76.0), t.m.dp(22.0), t.pal.subtitle, w - margin * 2.0);
+
+    let h = t.m.dp(54.0);
+    let mut y = (face + t.m.dp(140.0)).max(t.m.h as f32 * 0.58);
+    if tab == 1 {
+        let presets: [(&str, i64); 4] = [("1分", 60), ("5分", 300), ("10分", 600), ("25分", 1500)];
+        let pg = t.m.dp(10.0);
+        let pw = (w - margin * 2.0 - pg * 3.0) / 4.0;
+        let ph = t.m.dp(44.0);
+        for (i, (name, secs)) in presets.iter().enumerate() {
+            let x = margin + i as f32 * (pw + pg);
+            let picked = s.cd_total == *secs;
+            c.fill_round_rect(x, y, pw, ph, ph * 0.5, if picked { t.pal.accent } else { t.pal.card });
+            let px = c.fitting(&f.body, name, t.m.dp(20.0), pw * 0.8);
+            let ink = if picked { Rgba::rgb(0xff, 0xff, 0xff) } else { t.pal.text };
+            c.text_center(&f.body, name, x + pw / 2.0, y + ph / 2.0, px, ink);
+            out.push(Hit { rect: Rect::new(x, y, pw, ph), action: Action::ClockCountdownSet(*secs) });
+        }
+        y += ph + t.m.dp(20.0);
+    }
+    if tab != 0 {
+        let running = if tab == 1 { s.cd_end.is_some() } else { s.sw_start.is_some() };
+        let half = (w - margin * 2.0 - t.m.dp(16.0)) / 2.0;
+        let go = if running { l.among("暂停", "暫停", "Pause") } else { l.among("开始", "開始", "Start") };
+        let reset = l.among("重置", "重設", "Reset");
+        let (act_go, act_reset) = if tab == 1 {
+            (Action::ClockCountdownToggle, Action::ClockCountdownReset)
+        } else {
+            (Action::ClockStopwatchToggle, Action::ClockStopwatchReset)
+        };
+        for (i, (label, action, accent)) in [(go, act_go, true), (reset, act_reset, false)].into_iter().enumerate() {
+            let x = margin + i as f32 * (half + t.m.dp(16.0));
+            c.fill_round_rect(x, y, half, h, h * 0.3, if accent { t.pal.accent } else { t.pal.card });
+            let px = c.fitting(&f.body, label, t.m.dp(22.0), half * 0.82);
+            let ink = if accent { Rgba::rgb(0xff, 0xff, 0xff) } else { t.pal.text };
+            c.text_center(&f.body, label, x + half / 2.0, y + h / 2.0, px, ink);
+            out.push(Hit { rect: Rect::new(x, y, half, h), action });
+        }
+    }
+    Frame::new(t, c, out, l.among("时钟", "時鐘", "Clock"), top)
+}
+
+/// Seconds as `MM:SS`, or `H:MM:SS` from an hour on.
+fn duration(secs: i64) -> String {
+    let s = secs.max(0);
+    let (h, m, s) = (s / 3600, (s / 60) % 60, s % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") }
 }
 
 /// A pocket calculator: the expression and the result at the top, the

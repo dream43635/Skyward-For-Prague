@@ -355,6 +355,41 @@ impl App {
                 self.state.calculator.press(key);
                 self.refresh();
             }
+            Action::ClockTab(tab) => {
+                self.state.clock_tab = tab.min(2);
+                self.refresh();
+            }
+            Action::ClockStopwatchToggle => {
+                match self.state.sw_start.take() {
+                    Some(start) => self.state.sw_base += (self.state.unix - start).max(0),
+                    None => self.state.sw_start = Some(self.state.unix),
+                }
+                self.refresh();
+            }
+            Action::ClockStopwatchReset => {
+                self.state.sw_base = 0;
+                self.state.sw_start = None;
+                self.refresh();
+            }
+            Action::ClockCountdownToggle => {
+                if let Some(end) = self.state.cd_end.take() {
+                    self.state.cd_left = (end - self.state.unix).max(0);
+                } else if self.state.cd_left > 0 {
+                    self.state.cd_end = Some(self.state.unix + self.state.cd_left);
+                }
+                self.refresh();
+            }
+            Action::ClockCountdownReset => {
+                self.state.cd_end = None;
+                self.state.cd_left = self.state.cd_total;
+                self.refresh();
+            }
+            Action::ClockCountdownSet(secs) => {
+                self.state.cd_total = secs.clamp(0, 359_999);
+                self.state.cd_left = self.state.cd_total;
+                self.state.cd_end = None;
+                self.refresh();
+            }
             Action::Torch => {
                 let on = !self.state.torch_on;
                 if super::torch::set(on) {

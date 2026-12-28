@@ -335,6 +335,12 @@ pub enum Action {
     Language(Lang),
     /// A key of the calculator page.
     Calculator(CalcKey),
+    ClockTab(u8),
+    ClockStopwatchToggle,
+    ClockStopwatchReset,
+    ClockCountdownToggle,
+    ClockCountdownReset,
+    ClockCountdownSet(i64),
     /// Turn the torch on or off.
     Torch,
     /// Tick or untick a part of the backup, by its place in

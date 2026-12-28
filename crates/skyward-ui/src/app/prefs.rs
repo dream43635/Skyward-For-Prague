@@ -399,6 +399,11 @@ impl App {
     /// when a zone's clocks go forward or back.
     pub fn set_now(&mut self, unix: i64) {
         let minute = unix - unix.rem_euclid(60);
+        self.state.unix = unix;
+        if let Some(end) = self.state.cd_end && unix >= end {
+            self.state.cd_end = None;
+            self.state.cd_left = 0;
+        }
         if minute == self.state.now {
             return;
         }

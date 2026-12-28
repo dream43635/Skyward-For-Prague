@@ -28,6 +28,17 @@ pub struct State {
     pub dark: bool,
     /// The calculator's display, expression and pending operation.
     pub calculator: Calculator,
+    /// The clock page's tab: 0 clock, 1 countdown, 2 stopwatch.
+    pub clock_tab: u8,
+    /// The Unix second last read, for the timers.
+    pub unix: i64,
+    /// Stopwatch: seconds counted before the current run, and when it was started.
+    pub sw_base: i64,
+    pub sw_start: Option<i64>,
+    /// Countdown: the length set, seconds left while paused, and when it ends while running.
+    pub cd_total: i64,
+    pub cd_left: i64,
+    pub cd_end: Option<i64>,
     /// Whether the torch was turned on from the tools page.
     pub torch_on: bool,
     /// The screen's brightness, as a share of the panel's normal maximum.
@@ -300,6 +311,13 @@ impl Default for State {
             language_chosen: false,
             dark: false,
             calculator: Calculator::default(),
+            clock_tab: 0,
+            unix: 0,
+            sw_base: 0,
+            sw_start: None,
+            cd_total: 300,
+            cd_left: 300,
+            cd_end: None,
             torch_on: false,
             brightness: START_BRIGHTNESS,
             // Two minutes.
