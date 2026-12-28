@@ -1929,7 +1929,7 @@ impl App {
             let (offset, done) = anim.spring.at(now);
             let (index, target) = (anim.index, anim.target);
             let limit = self.theme().m.dp(widgets::SWIPE_ACTION_DP);
-            self.state.module_slide = (target + offset).clamp(0.0, limit);
+            self.state.module_slide = motion::swipe_row(target + offset, limit);
             self.dirty = true;
             if done {
                 self.module_anim = None;

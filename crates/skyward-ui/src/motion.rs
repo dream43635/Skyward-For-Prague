@@ -49,6 +49,19 @@ pub fn rubber(pull: f32, range: f32) -> f32 {
     (x - x * x + x * x * x / 3.0) * range * pull.signum()
 }
 
+/// How far a swiped row shows against `pull` of the finger, its action
+/// being `limit` wide: it keeps to the finger until the action is fully
+/// uncovered, then gives way less and less under an elastic pull.
+pub fn swipe_row(pull: f32, limit: f32) -> f32 {
+    if pull <= 0.0 {
+        0.0
+    } else if pull <= limit {
+        pull
+    } else {
+        limit + rubber(pull - limit, limit)
+    }
+}
+
 /// The drag past the end that shows a page `offset` pixels past it: the
 /// inverse of [`rubber`].
 pub fn unrubber(offset: f32, range: f32) -> f32 {

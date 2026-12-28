@@ -406,7 +406,7 @@ impl App {
                     let max = m.dp(widgets::SWIPE_ACTION_DP);
                     self.swipe_tracker.add(now, x);
                     self.state.module_revealed = Some(index);
-                    self.state.module_slide = (start - (x - x0)).clamp(0.0, max);
+                    self.state.module_slide = motion::swipe_row(start - (x - x0), max);
                     self.dirty = true;
                     self.drag = Drag::SwipeModule { index, x0, start };
                 }
@@ -502,10 +502,22 @@ impl App {
                     } else {
                         0.0
                     };
+                    // The row keeps moving with the finger as it lifts,
+                    // then eases into place. A flick outward can stretch
+                    // against the elastic end of the row and settle back.
+                    let period = 0.42;
+                    let omega = std::f32::consts::TAU / period;
+                    let from = slide - target;
+                    let velocity = if target > 0.0 {
+                        speed.clamp(0.0, m.dp(700.0))
+                    } else {
+                        let toward = -omega * from.max(0.0) * 0.88;
+                        speed.min(0.0).max(toward)
+                    };
                     self.module_anim = Some(ModuleAnim {
                         index,
                         target,
-                        spring: Spring::new(now, slide - target, 0.0, 0.30),
+                        spring: Spring::new(now, from, velocity, period),
                     });
                     self.dirty = true;
                 }
