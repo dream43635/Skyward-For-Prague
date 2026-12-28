@@ -531,23 +531,12 @@ pub fn modules(cx: &Ctx) -> Frame {
                             _ => m.note.clone(),
                         })
                         .collect();
-                    // A Chinese description, where one was found, goes in front of the version.
-                    let subs: Vec<String> = view
-                        .root
-                        .iter()
-                        .zip(subs)
-                        .map(|(m, ver)| match (m.desc.is_empty(), ver.is_empty()) {
-                            (true, _) => ver,
-                            (false, true) => m.desc.clone(),
-                            (false, false) => format!("{} | {}", m.desc, ver),
-                        })
-                        .collect();
                     let rows: Vec<Row> = view
                         .root
                         .iter()
                         .enumerate()
                         .map(|(i, m)| {
-                            let row = Row::new(&m.name).trail(Trail::Switch(m.on));
+                            let title = if m.desc.is_empty() { m.name.as_str() } else { m.desc.as_str() }; let row = Row::new(title).trail(Trail::Switch(m.on));
                             if subs[i].is_empty() { row } else { row.subtitle(subs[i].as_str()) }
                         })
                         .collect();
