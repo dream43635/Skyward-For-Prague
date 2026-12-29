@@ -338,7 +338,7 @@ impl App {
                     self.say(l.pick(texts::toast::back::INSTALLING), now);
                     return false;
                 }
-                Install::Flashing { .. } => {
+                Install::Flashing { .. } | Install::BundleFlashing { .. } => {
                     self.say(l.pick(texts::toast::back::FLASHING), now);
                     return false;
                 }
@@ -358,6 +358,7 @@ impl App {
                 | Install::Locked(_)
                 | Install::Waiting
                 | Install::Choosing(_)
+                | Install::BundleChoosing(_)
                 | Install::SystemChoosing(_)
                 | Install::Confirming { .. }
                 | Install::ConfirmingScript => {

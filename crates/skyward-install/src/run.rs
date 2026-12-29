@@ -15,7 +15,7 @@ use crate::ota::{self, Log, Status};
 use crate::package::{self, Build, Package, Phone, Update};
 use crate::script::{self, Bar, Request};
 use crate::signature::{self, Verdict};
-use crate::{Command, Event, Failure, Options, Outcome, Reflash, Refusal, Stage, ENGINE_LOG, SCRIPT_LOG};
+use crate::{BundleSlots, Command, Event, Failure, Options, Outcome, Reflash, Refusal, Stage, ENGINE_LOG, SCRIPT_LOG};
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use skyward_sys::worker::{Teller, Worker};
 use skyward_sys::{kmsg, prop};
@@ -32,6 +32,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
+use zip::ZipArchive;
 
 /// What runs right before update_engine or an install script starts
 /// writing. Either may write over the installed system's partitions, so
@@ -136,6 +137,12 @@ impl Installer {
         // Only a finished installer stops listening, and then there is
         // nothing left to write.
         let _ = self.commands.send(Command::Flash { partition, slots });
+    }
+
+    /// Write the images picked from the bundle the installer holds, each to
+    /// its own partition, using these slots where a partition comes in two.
+    pub fn flash_bundle(&self, entries: Vec<String>, slots: BundleSlots) {
+        let _ = self.commands.send(Command::FlashBundle { entries, slots });
     }
 
     /// Install the update the installer holds.
@@ -443,6 +450,7 @@ fn install<S>(ctx: &mut Context, mount: &Mount<S>, size: u64, file_name: Option<
             _ => Refusal::Image,
         }))),
         Package::Image(image) => flash_image(ctx, &image, file_name),
+        Package::Bundle(bundle) => flash_bundle(ctx, &bundle.images),
         Package::Script => run_script(ctx, size),
         Package::System(contents) => install_system(ctx, &contents),
         Package::Unknown => Ok(Done::Decided(Outcome::Refused(Refusal::Unknown))),
@@ -556,6 +564,7 @@ fn describe(package: &Package) -> String {
         Package::Update(u) => format!("an update to {}", u.version().unwrap_or("an unnamed version")),
         Package::Image(image) if image.layout.sparse => format!("a sparse image of {:?}, {} bytes in its partition", image.kind, image.layout.size),
         Package::Image(image) => format!("an image of {:?}", image.kind),
+        Package::Bundle(bundle) => format!("a zip of {} partition images", bundle.images.len()),
         Package::Script => "a zip with an install script".into(),
         Package::System(c) => format!("the system {} {}, to install beside the installed one", c.manifest.name, c.manifest.version),
         Package::Unknown => "a file of no known kind".into(),
@@ -810,16 +819,39 @@ fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Res
     if let Some(refusal) = short_of_charge(ctx.origin)? {
         return Ok(Done::Decided(Outcome::Refused(refusal)));
     }
+    let (partitions, slot, dir) = match prepare_image(ctx, image, file_name, Path::new(fuse::PACKAGE))? {
+        Ok(prepared) => prepared,
+        Err(refusal) => return Ok(Done::Decided(Outcome::Refused(refusal))),
+    };
+    ctx.send(Event::Image { kind: image.kind, size: image.layout.size, partitions: partitions.clone() });
+    let (partition, slots) = match ctx.commands.recv() {
+        Ok(Command::Flash { partition, slots }) => (partition, slots),
+        Ok(Command::Cancel) | Err(_) => return Ok(Done::Decided(Outcome::Cancelled)),
+        Ok(other) => bail!("an image waiting for its partition was told {other:?}"),
+    };
+    let target = partitions.iter().find(|c| c.target.name == partition).with_context(|| format!("{partition} is not among {partitions:?}"))?.target.clone();
+    flash_target(ctx, Path::new(fuse::PACKAGE), image, &dir, slot, &partition, &target, &slots)?;
+    Ok(Done::Decided(Outcome::Flashed { partition, slots }))
+}
+
+/// Check an image and work out where it can go. `source` holds the image,
+/// either the package itself or a file unpacked from it. Nothing is written.
+fn prepare_image(
+    _ctx: &Context,
+    image: &Image,
+    file_name: Option<&str>,
+    source: &Path,
+) -> Result<std::result::Result<(Vec<crate::Candidate>, Slot, PathBuf), Refusal>> {
     if matches!(image.kind, ImageKind::Boot { .. }) {
-        let mut package = BufReader::with_capacity(1 << 20, File::open(fuse::PACKAGE).context("open the package")?);
+        let mut package = BufReader::with_capacity(1 << 20, File::open(source).context("open the image")?);
         let own = own_codename()?;
         if let Some(named) = crate::upgrade::made_for(&mut image::Expanded::new(&mut package, &image.layout))?
             && named != own
         {
-            return Ok(Done::Decided(Outcome::Refused(Refusal::OtherSkyward(named))));
+            return Ok(Err(Refusal::OtherSkyward(named)));
         }
     }
-    let dir = Path::new(skyward_block::BY_NAME);
+    let dir = PathBuf::from(skyward_block::BY_NAME);
     let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
     // A super that does not read lists no partition to write into.
     let rooms = skyward_vab::slot_rooms(slot).unwrap_or_else(|e| {
@@ -827,7 +859,7 @@ fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Res
         Vec::new()
     });
     let logical: Vec<String> = rooms.iter().map(|(name, _)| name.clone()).collect();
-    let all = image::targets(image.kind, file_name.map(image::named), dir, &logical)?;
+    let all = image::targets(image.kind, file_name.map(image::named), &dir, &logical)?;
     let state = skyward_vab::snapshot_state()?;
     let offered: Vec<Target> = all.iter().filter(|t| state == SnapshotState::None || t.place == Place::Slotted).cloned().collect();
     if offered.is_empty() {
@@ -836,48 +868,135 @@ fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Res
             ImageKind::Other => Refusal::Unknown,
             _ => Refusal::NoPartition,
         };
-        return Ok(Done::Decided(Outcome::Refused(refusal)));
+        return Ok(Err(refusal));
     }
     let layout = &image.layout;
-    let mut file = BufReader::with_capacity(1 << 20, File::open(fuse::PACKAGE).context("open the package")?);
+    let mut file = BufReader::with_capacity(1 << 20, File::open(source).context("open the image")?);
     let needs = image::needs(&mut image::Expanded::new(&mut file, layout), image.kind, layout)?;
-    let partitions = image::candidates(offered, needs, dir, |device| skyward_block::size_bytes(device), &rooms)?;
-    ctx.send(Event::Image { kind: image.kind, size: layout.size, partitions: partitions.clone() });
-    let (partition, slots) = match ctx.commands.recv() {
-        Ok(Command::Flash { partition, slots }) => (partition, slots),
-        Ok(Command::Cancel) | Err(_) => return Ok(Done::Decided(Outcome::Cancelled)),
-        Ok(other) => bail!("an image waiting for its partition was told {other:?}"),
-    };
-    let target = &partitions.iter().find(|c| c.target.name == partition).with_context(|| format!("{partition} is not among {partitions:?}"))?.target;
+    let partitions = image::candidates(offered, needs, &dir, |device| skyward_block::size_bytes(device), &rooms)?;
+    Ok(Ok((partitions, slot, dir)))
+}
+
+/// Write `source` to the chosen target and slots. Where it goes and how it
+/// is checked is the caller's business; this is the writing only.
+fn flash_target(
+    ctx: &mut Context,
+    source: &Path,
+    image: &Image,
+    dir: &Path,
+    slot: Slot,
+    partition: &str,
+    target: &Target,
+    slots: &[Slot],
+) -> Result<()> {
+    let layout = &image.layout;
+    let mut file = BufReader::with_capacity(1 << 20, File::open(source).context("open the image")?);
     match target.place {
         Place::Slotted => {
             ensure!(!slots.is_empty(), "no slot chosen for {partition}");
-            if [skyward_systems::store::BOOT, skyward_systems::store::INIT_BOOT].contains(&partition.as_str()) {
+            if [skyward_systems::store::BOOT, skyward_systems::store::INIT_BOOT].contains(&partition) {
                 installed_boot_set()?;
             }
-            let devices: Vec<_> = slots.iter().map(|&slot| image::device(dir, &partition, slot)).collect();
+            let devices: Vec<_> = slots.iter().map(|&slot| image::device(dir, partition, slot)).collect();
             write_unmounted(ctx, &mut file, layout, &devices)?;
         }
         Place::Single => {
             ensure!(slots.is_empty(), "{partition} is in no slot, and was sent to {slots:?}");
-            let device = dir.join(&partition);
+            let device = dir.join(partition);
             image::check_super(&mut image::Expanded::new(&mut file, layout), skyward_block::size_bytes(&device)?)?;
             detach_once(ctx)?;
             write_image(ctx, &mut file, layout, &[device], false)?;
         }
         Place::Logical => {
             ensure!(slots == [slot], "{partition} is a logical partition of slot {slot:?}, and was sent to {slots:?}");
-            skyward_vab::can_remake(slot, &partition, layout.size)?;
+            skyward_vab::can_remake(slot, partition, layout.size)?;
             detach_once(ctx)?;
             ctx.send(Event::Progress(Stage::Resizing));
-            let remade = skyward_vab::remake(slot, &partition, layout.size)?;
+            let remade = skyward_vab::remake(slot, partition, layout.size)?;
             let written = write_image(ctx, &mut file, layout, std::slice::from_ref(&remade.device), false);
             let settled = skyward_vab::settle(&remade).with_context(|| format!("put the mapping of {} away", remade.name));
             written?;
             settled?;
         }
     }
-    Ok(Done::Decided(Outcome::Flashed { partition, slots }))
+    Ok(())
+}
+
+/// Flash the chosen images of a zip of partition images, each to the
+/// partition it is named for or its metadata points to. All chosen images
+/// are checked and unpacked before the first byte is written.
+fn flash_bundle(ctx: &mut Context, images: &[crate::BundleImage]) -> Result<Done> {
+    if let Some(refusal) = short_of_charge(ctx.origin)? {
+        return Ok(Done::Decided(Outcome::Refused(refusal)));
+    }
+    ctx.send(Event::Bundle { images: images.to_vec() });
+    let (entries, pick) = match ctx.commands.recv() {
+        Ok(Command::FlashBundle { entries, slots }) => (entries, slots),
+        Ok(Command::Cancel) | Err(_) => return Ok(Done::Decided(Outcome::Cancelled)),
+        Ok(other) => bail!("a bundle waiting for its images was told {other:?}"),
+    };
+    ensure!(!entries.is_empty(), "no image was chosen from the bundle");
+    let chosen: HashSet<&str> = entries.iter().map(String::as_str).collect();
+    ensure!(chosen.len() == entries.len(), "an image was chosen more than once");
+    for entry in &entries {
+        ensure!(images.iter().any(|image| &image.entry == entry), "{entry} is not an image in this bundle");
+    }
+    let current = skyward_vab::current_slot()?.context("not an A/B phone")?;
+    let dir = PathBuf::from("/tmp").join(format!("skyward-bundle-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).with_context(|| format!("make {}", dir.display()))?;
+    let result = (|| -> Result<Vec<String>> {
+        struct Planned {
+            name: String,
+            file: PathBuf,
+            image: Image,
+            target: Target,
+            dir: PathBuf,
+            slots: Vec<Slot>,
+        }
+        let mut archive = ZipArchive::new(File::open(fuse::PACKAGE).context("open the bundle")?).with_context(|| "read the bundle as a zip")?;
+        let mut plans = Vec::new();
+        for (number, entry) in entries.iter().enumerate() {
+            let found = images.iter().find(|image| &image.entry == entry).with_context(|| format!("{entry} is not in the bundle"))?;
+            let file = dir.join(format!("{number:03}.img"));
+            {
+                let mut zipped = archive.by_index(found.index).with_context(|| format!("read {entry} from the bundle"))?;
+                ensure!(zipped.name() == found.entry.as_str(), "the bundle changed while it was open");
+                let mut out = File::create(&file).with_context(|| format!("make {}", file.display()))?;
+                io::copy(&mut zipped, &mut out).with_context(|| format!("unpack {entry}"))?;
+                out.flush().with_context(|| format!("write {}", file.display()))?;
+            }
+            let length = fs::metadata(&file).with_context(|| format!("measure {}", file.display()))?.len();
+            let mut open = File::open(&file).with_context(|| format!("open {}", file.display()))?;
+            let image = image::open(&mut open, length).with_context(|| format!("read {} as an image", found.name))?;
+            let (partitions, _, block_dir) = prepare_image(ctx, &image, Some(&found.name), &file)?
+                .map_err(|refusal| anyhow!("{}: cannot be flashed on this phone ({refusal:?})", found.name))?;
+            let candidate = partitions
+                .iter()
+                .find(|candidate| candidate.fits && candidate.target.likely)
+                .or_else(|| partitions.iter().find(|candidate| candidate.fits))
+                .with_context(|| format!("{}: no partition on this phone has room for it", found.name))?;
+            let target = candidate.target.clone();
+            let slots = pick.slots(target.place, current);
+            match target.place {
+                Place::Slotted => ensure!(!slots.is_empty(), "no slot chosen for {}", target.name),
+                Place::Single => ensure!(slots.is_empty(), "{} is in no slot", target.name),
+                Place::Logical => ensure!(slots == [current], "{} is a logical partition of slot {current:?}", target.name),
+            }
+            plans.push(Planned { name: found.name.clone(), file, image, target, dir: block_dir, slots });
+        }
+        let mut flashed = Vec::new();
+        for (number, plan) in plans.iter().enumerate() {
+            ctx.send(Event::BundleImage { index: number, count: plans.len(), name: plan.name.clone() });
+            flash_target(ctx, &plan.file, &plan.image, &plan.dir, current, &plan.target.name, &plan.target, &plan.slots)
+                .with_context(|| format!("write {}", plan.name))?;
+            flashed.push(plan.target.name.clone());
+        }
+        Ok(flashed)
+    })();
+    let _ = fs::remove_dir_all(&dir);
+    let partitions = result?;
+    Ok(Done::Decided(Outcome::FlashedMany { partitions }))
 }
 
 /// Write the image `file` holds to `devices` as `layout` lays it out and

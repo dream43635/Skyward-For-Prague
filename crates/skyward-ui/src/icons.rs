@@ -67,6 +67,15 @@ pub enum Icon {
     Systems,
     /// An open-ended spanner: the wrench the tools entry shows.
     Wrench,
+    /// The calculator artwork supplied by the user: a white calculator on
+    /// its own blue rounded tile.
+    Calculator,
+    /// The solid clock artwork supplied by the user, inverted to a white
+    /// face with black hands on the row's coloured tile.
+    ClockInvert,
+    /// The torch artwork supplied by the user, drawn in black on a yellow
+    /// tile.
+    Flashlight,
 }
 
 /// The stock icons' box: every outline here is laid out in it.
@@ -363,6 +372,14 @@ const WRENCH: &[Part] = &[add(Shape::Fill(
      L12.47,6.55 L13.78,5.45 L14.00,5.01 L14.88,4.36 Z",
 ))];
 
+/// The artwork tiles the user supplied, already in straight RGBA, 96
+/// pixels square. The calculator carries its blue tile; the inverted clock
+/// and the inverted, slightly smaller torch are drawn over the row's tile.
+const CALCULATOR_RGBA: &[u8] = include_bytes!("../assets/calculator.rgba");
+const CLOCK_INVERT_RGBA: &[u8] = include_bytes!("../assets/clock-invert.rgba");
+const FLASHLIGHT_RGBA: &[u8] = include_bytes!("../assets/flashlight.rgba");
+const FLASHLIGHT_SCALE: f32 = 0.72;
+
 /// What `icon`'s glyph is drawn from, and at what share of its size.
 fn outline(icon: Icon) -> (&'static [Part], f32) {
     match icon {
@@ -389,12 +406,29 @@ fn outline(icon: Icon) -> (&'static [Part], f32) {
         Icon::Battery => (BATTERY, 1.0),
         Icon::Systems => (SYSTEMS, 1.0),
         Icon::Wrench => (WRENCH, WRENCH_SCALE),
+        // These are drawn from their artwork instead; the vectors are
+        // only a fallback for callers inspecting the outline directly.
+        Icon::Calculator => (MORE, 1.0),
+        Icon::ClockInvert => (CLOCK, 1.0),
+        Icon::Flashlight => (MORE, 1.0),
     }
 }
 
 /// Draw `icon`'s glyph in `ink`, filling a box `size` across centred on
 /// (`cx`, `cy`) as it fills its tile.
 pub fn glyph(c: &mut Canvas, icon: Icon, cx: f32, cy: f32, size: f32, ink: Rgba) {
+    if icon == Icon::Calculator {
+        draw_rgba(c, CALCULATOR_RGBA, cx, cy, size);
+        return;
+    }
+    if icon == Icon::ClockInvert {
+        draw_rgba(c, CLOCK_INVERT_RGBA, cx, cy, size);
+        return;
+    }
+    if icon == Icon::Flashlight {
+        draw_rgba(c, FLASHLIGHT_RGBA, cx, cy, size * FLASHLIGHT_SCALE);
+        return;
+    }
     draw(c, Art::Glyph(icon), cx, cy, size, ink);
 }
 
@@ -403,8 +437,68 @@ pub fn glyph(c: &mut Canvas, icon: Icon, cx: f32, cy: f32, size: f32, ink: Rgba)
 pub fn tile(c: &mut Canvas, t: &Theme, x: f32, y: f32, color: Rgba, icon: Icon) {
     let s = t.m.icon;
     let (cx, cy) = (x + s / 2.0, y + s / 2.0);
+    if icon == Icon::Calculator {
+        draw_rgba(c, CALCULATOR_RGBA, cx, cy, s);
+        return;
+    }
     draw(c, Art::Tile, cx, cy, s, color);
+    if icon == Icon::ClockInvert {
+        draw_rgba(c, CLOCK_INVERT_RGBA, cx, cy, s);
+        return;
+    }
+    if icon == Icon::Flashlight {
+        draw_rgba(c, FLASHLIGHT_RGBA, cx, cy, s * FLASHLIGHT_SCALE);
+        return;
+    }
     glyph(c, icon, cx, cy, s, Rgba::rgb(255, 255, 255));
+}
+
+/// Draw a 96×96 straight-alpha RGBA artwork in a square `size` across,
+/// centred on (`cx`, `cy`), sampling bilinearly in premultiplied alpha so
+/// transparent edges do not pick up a dark fringe.
+fn draw_rgba(c: &mut Canvas, art: &[u8], cx: f32, cy: f32, size: f32) {
+    const SRC: i32 = 96;
+    debug_assert_eq!(art.len(), (SRC * SRC * 4) as usize);
+    let (left, top) = ((cx - size / 2.0).round() as i32, (cy - size / 2.0).round() as i32);
+    let side = size.ceil() as i32;
+    let (rows, cols) = (c.held(), c.cols());
+    let (y0, y1) = (top.max(rows.start as i32), (top + side).min(rows.end as i32));
+    let (x0, x1) = (left.max(cols.start as i32), (left + side).min(cols.end as i32));
+    if y0 >= y1 || x0 >= x1 {
+        return;
+    }
+    let texel = |x: i32, y: i32| -> [f32; 4] {
+        let i = ((y.clamp(0, SRC - 1) * SRC + x.clamp(0, SRC - 1)) * 4) as usize;
+        let a = art[i + 3] as f32;
+        [art[i] as f32 * a, art[i + 1] as f32 * a, art[i + 2] as f32 * a, a]
+    };
+    for y in y0..y1 {
+        let v = ((y - top) as f32 + 0.5) * SRC as f32 / size - 0.5;
+        let iy = v.floor() as i32;
+        let fy = v - iy as f32;
+        for x in x0..x1 {
+            let u = ((x - left) as f32 + 0.5) * SRC as f32 / size - 0.5;
+            let ix = u.floor() as i32;
+            let fx = u - ix as f32;
+            let samples = [
+                (texel(ix, iy), (1.0 - fx) * (1.0 - fy)),
+                (texel(ix + 1, iy), fx * (1.0 - fy)),
+                (texel(ix, iy + 1), (1.0 - fx) * fy),
+                (texel(ix + 1, iy + 1), fx * fy),
+            ];
+            let mut sum = [0.0f32; 4];
+            for (s, w) in samples {
+                for k in 0..4 {
+                    sum[k] += s[k] * w;
+                }
+            }
+            if sum[3] <= 0.0 {
+                continue;
+            }
+            let rgb = |v: f32| (v / sum[3]).round().clamp(0.0, 255.0) as u8;
+            c.blend(x, y, Rgba { r: rgb(sum[0]), g: rgb(sum[1]), b: rgb(sum[2]), a: 255 }, sum[3] / 255.0);
+        }
+    }
 }
 
 /// What is drawn from outlines: a tile, or a glyph.

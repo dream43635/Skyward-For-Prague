@@ -26,7 +26,10 @@ use crate::texts;
 use crate::theme::Theme;
 use crate::widgets::{self, Bar, Bolt, Cap, Layer, WlanMark};
 use skyward_info::DeviceInfo;
-use skyward_install::{Candidate as FlashCandidate, Event, ImageKind, Outcome, Place as FlashPlace, Reflash, Refusal, Stage, Target as FlashTarget};
+use skyward_install::{
+    BundleImage, BundleSlots, Candidate as FlashCandidate, Event, ImageKind, Outcome, Place as FlashPlace, Reflash, Refusal, Stage,
+    Target as FlashTarget,
+};
 use skyward_net::download::{Failure, Progress};
 use skyward_net::github::{Build, Newest};
 use skyward_net::release::{Release, Unanswered};
@@ -357,6 +360,12 @@ pub enum Action {
     FlashPartition(usize),
     /// Send the image to these slots.
     FlashSlots(Pick),
+    /// Whether the selected images of a partition bundle are ticked.
+    BundleImage(usize),
+    /// Tick every image of the bundle, or leave every one unticked.
+    BundleAll(bool),
+    /// Which slots the slotted images of the bundle go to.
+    BundleSlots(BundleSlots),
     /// Leave the recovery for this target at once.
     RebootTo(Target),
     /// Stop fastboot and bring the recovery's own pages up, without
@@ -639,6 +648,9 @@ pub enum Effect {
     /// Write the image the installer holds to `partition`, which lies in
     /// `place`, in the slots `pick` means there.
     Flash { partition: String, place: FlashPlace, pick: Pick },
+    /// Write the chosen images of the partition bundle held by the
+    /// installer, in order, to the slots `slots` means for each image.
+    FlashBundle { entries: Vec<String>, slots: BundleSlots },
     /// Stop waiting for the computer, for where an image goes, or for an
     /// update to be agreed to.
     Cancel,

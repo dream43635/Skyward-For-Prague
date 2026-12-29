@@ -5,7 +5,7 @@
 //! recovery checks it.
 
 use crate::image::{self, Image};
-use crate::Refusal;
+use crate::{Bundle, BundleImage, Refusal};
 use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -30,6 +30,8 @@ pub enum Package {
     Script,
     /// A system to install beside the installed one.
     System(skyward_systems::package::Contents),
+    /// A zip of fastboot-style partition images, to flash some or all.
+    Bundle(Bundle),
     Unknown,
 }
 
@@ -98,7 +100,30 @@ pub fn identify<R: Read + Seek>(mut file: R) -> Result<Package> {
     if zip.index_for_name(UPDATE_BINARY).is_some() {
         return Ok(Package::Script);
     }
+    if let Some(bundle) = images(&mut zip)? {
+        return Ok(Package::Bundle(bundle));
+    }
     Ok(Package::Unknown)
+}
+
+/// The partition images a zip holds, where it is a bundle of them.
+fn images<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<Option<Bundle>> {
+    let mut images = Vec::new();
+    for index in 0..zip.len() {
+        let entry = zip.by_index(index).context("read the zip directory")?;
+        let path = entry.name().replace('\\', "/");
+        let above = path.starts_with('/') || path.starts_with("../") || path.contains("/../");
+        let metadata = path.starts_with("META-INF/") || path.starts_with("__MACOSX/") || above;
+        let Some(name) = path.rsplit('/').next() else { continue };
+        if entry.is_dir() || metadata || name.starts_with('.') || !name.to_ascii_lowercase().ends_with(".img") {
+            continue;
+        }
+        if images.len() >= 256 {
+            bail!("the zip holds more than 256 images");
+        }
+        images.push(BundleImage { index, entry: entry.name().to_string(), name: name.to_string(), size: entry.size() });
+    }
+    Ok((!images.is_empty()).then_some(Bundle { images }))
 }
 
 fn update<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<Update> {

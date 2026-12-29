@@ -21,7 +21,7 @@ use crate::theme::Theme;
 use crate::icons::{self, Icon};
 use crate::widgets::{self, Caption, Detail, DockButton, Fact, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail};
 use skyward_info::{DeviceInfo, PORT_VERSION};
-use skyward_install::{Outcome, Place as FlashPlace, Reflash, Refusal, Stage};
+use skyward_install::{BundleSlots, Outcome, Place as FlashPlace, Reflash, Refusal, Stage};
 use skyward_net::download::Progress;
 use skyward_net::saved::Saved;
 use skyward_net::supplicant::Security;
@@ -508,10 +508,10 @@ pub fn tools(cx: &Ctx) -> Frame {
     let top = t.m.content_top;
     let list = widgets::list(&mut c, t, f, top, &[
         Row::new(l.pick(texts::page::FILES)).icon(BLUE, Icon::Folder),
-        Row::new(l.among("计算器", "計算器", "Calculator")).icon(BLUE, Icon::More),
-        Row::new(l.among("时钟", "時鐘", "Clock")).icon(BLUE, Icon::More),
+        Row::new(l.among("计算器", "計算器", "Calculator")).icon(BLUE, Icon::Calculator),
+        Row::new(l.among("时钟", "時鐘", "Clock")).icon(PURPLE, Icon::ClockInvert),
         Row::new(l.among("手电筒", "手電筒", "Flashlight"))
-            .icon(ORANGE, Icon::More)
+            .icon(GREEN, Icon::Flashlight)
             .trail(Trail::Value(if cx.state.torch_on {
                 l.among("开", "開", "On")
             } else {
@@ -2054,6 +2054,82 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
                 }
             }
         }
+        Install::BundleChoosing(bundle) => {
+            let title = l.among("分区镜像包", "分區鏡像包", "Partition image bundle");
+            let detail = s.package_name.as_deref().unwrap_or(title);
+            let y = widgets::list(&mut c, t, f, top, &[standing(title, GREEN, Icon::Install, detail)]).bottom;
+            let selected = bundle.chosen.iter().filter(|&&on| on).count();
+            let count = bundle.images.len();
+            let summary = l.among(
+                format!("已选 {selected} / {count} 个镜像"),
+                format!("已選 {selected} / {count} 個鏡像"),
+                format!("{selected} of {count} images selected"),
+            );
+            let y = widgets::section(&mut c, t, f, y, &summary);
+            let all = selected == count;
+            let none = selected == 0;
+            let quick = widgets::list(&mut c, t, f, y, &[
+                Row::new(l.among("全选", "全選", "Select all")).trail(Trail::Check(all)),
+                Row::new(l.among("取消全选", "取消全選", "Clear selection")).trail(Trail::Check(none)),
+            ]);
+            out.extend(hits(&quick.rows, &[Action::BundleAll(true), Action::BundleAll(false)]));
+            let details: Vec<String> = bundle
+                .images
+                .iter()
+                .map(|image| {
+                    let size = fmt::bytes(image.size);
+                    if image.entry == image.name { size } else { format!("{} · {size}", image.entry) }
+                })
+                .collect();
+            let rows: Vec<Row> = bundle
+                .images
+                .iter()
+                .zip(&details)
+                .enumerate()
+                .map(|(k, (image, detail))| Row::new(&image.name).subtitle(detail).trail(Trail::Check(bundle.chosen[k])))
+                .collect();
+            let images = widgets::list(&mut c, t, f, quick.bottom, &rows);
+            let actions: Vec<Action> = (0..count).map(Action::BundleImage).collect();
+            out.extend(hits(&images.rows, &actions));
+            if none {
+                widgets::footnote(&mut c, t, f, images.bottom, l.among(
+                    "至少选择一个镜像后才能刷入。",
+                    "至少選擇一個鏡像後才能刷入。",
+                    "Select at least one image to continue.",
+                ))
+            } else {
+                let y = widgets::section(&mut c, t, f, images.bottom, l.pick(texts::slot::TITLE));
+                let titles = BundleSlots::ALL.map(|p| {
+                    pick_title(
+                        l,
+                        match p {
+                            BundleSlots::Current => Pick::Current,
+                            BundleSlots::Other => Pick::Other,
+                            BundleSlots::Both => Pick::Both,
+                        },
+                        i.slot,
+                    )
+                });
+                let slot_rows: Vec<Row> =
+                    BundleSlots::ALL.iter().zip(&titles).map(|(p, title)| Row::new(title).trail(Trail::Check(*p == bundle.slots))).collect();
+                let slot_list = widgets::list(&mut c, t, f, y, &slot_rows);
+                out.extend(hits(&slot_list.rows, &BundleSlots::ALL.map(Action::BundleSlots)));
+                let (label, danger) = confirm_label(Confirm::Flash, cx.state);
+                let track = widgets::confirm(&mut c, t, f, slot_list.bottom + t.m.dp(24.0), label, danger, s.confirm);
+                out.push(Hit { rect: track, action: Action::Confirm(Confirm::Flash) });
+                widgets::footnote(
+                    &mut c,
+                    t,
+                    f,
+                    track.y + track.h,
+                    l.among(
+                        "只写入勾选的镜像；全部选中项先检查通过，再按列表顺序刷入。槽位只影响支持 A/B 的分区，其它分区不会改动。",
+                        "只寫入勾選的鏡像；全部選中項先檢查通過，再按列表順序刷入。槽位只影響支援 A/B 的分區，其它分區不會改動。",
+                        "Only ticked images are written, in list order after every selected image has been checked. Slots apply only to A/B partitions; other partitions stay untouched.",
+                    ),
+                )
+            }
+        }
         Install::Confirming { version, wipe } => {
             use texts::installing::confirm;
             let (title, color, icon, detail, which) = if *wipe {
@@ -2113,6 +2189,32 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
                 _ => (l.pick(texts::installing::GETTING_READY).into(), None),
             };
             let y = widgets::progress_card(&mut c, t, f, top, &texts::flash::flashing(l, partition), &detail, done);
+            let keep = l.pick(match s.source {
+                Source::Computer | Source::Rescue => texts::flash::KEEP_CABLE,
+                Source::File(Place::Storage) | Source::Opened { drive: false } | Source::Asked { .. } => texts::flash::KEEP_POWER,
+                Source::File(Place::UsbDrive) | Source::Opened { drive: true } => texts::flash::KEEP_USB_DRIVE,
+            });
+            widgets::footnote(&mut c, t, f, y, keep)
+        }
+        Install::BundleFlashing { index, count, name, stage } => {
+            let (detail, done) = match stage {
+                Some(Stage::Flashing { done, total }) => {
+                    let s = share(*done, *total);
+                    let detail = match done * 2 < *total {
+                        true => texts::flash::writing(l, percent(s)),
+                        false => texts::flash::verifying(l, percent(s)),
+                    };
+                    (detail, Some(s))
+                }
+                _ => (l.pick(texts::installing::GETTING_READY).into(), None),
+            };
+            let title = if name.is_empty() {
+                l.among("正在检查分区镜像…", "正在檢查分區鏡像…", "Checking partition images…").to_string()
+            } else {
+                let step = format!("{}/{}", index.saturating_add(1), (*count).max(1));
+                format!("{} · {step}", texts::flash::flashing(l, name))
+            };
+            let y = widgets::progress_card(&mut c, t, f, top, &title, &detail, done);
             let keep = l.pick(match s.source {
                 Source::Computer | Source::Rescue => texts::flash::KEEP_CABLE,
                 Source::File(Place::Storage) | Source::Opened { drive: false } | Source::Asked { .. } => texts::flash::KEEP_POWER,
@@ -2258,6 +2360,26 @@ fn finished(
             rows.push(again);
             acts.push(another);
             let next = widgets::list(c, t, f, y + gap, &rows);
+            out.extend(hits(&next.rows, &acts));
+            afterwards_of(c, cx, next.bottom, true)
+        }
+        Outcome::FlashedMany { partitions } => {
+            let names = partitions.join("、");
+            let detail = l.among(
+                format!("已刷入 {} 个分区：{names}", partitions.len()),
+                format!("已刷入 {} 個分區：{names}", partitions.len()),
+                format!("{} partitions flashed: {}", partitions.len(), partitions.join(", ")),
+            );
+            let y = widgets::list(c, t, f, top, &[standing(l.pick(installed::FLASHED), GREEN, Icon::Install, &detail)]).bottom;
+            let mut choices = vec![restart];
+            let mut acts = vec![Action::RebootTo(Target::System)];
+            if partitions.iter().any(|p| p.as_str() == "recovery") {
+                choices.push(Row::new(l.pick(installed::REBOOT_TO_RECOVERY)).icon(ORANGE, Icon::Power));
+                acts.push(Action::RebootTo(Target::Recovery));
+            }
+            choices.push(again);
+            acts.push(another);
+            let next = widgets::list(c, t, f, y + gap, &choices);
             out.extend(hits(&next.rows, &acts));
             afterwards_of(c, cx, next.bottom, true)
         }

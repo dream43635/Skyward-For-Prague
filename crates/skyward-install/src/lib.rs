@@ -78,6 +78,48 @@ pub const ENGINE_LOG: &str = "/skyward/run/update_engine.log";
 /// recovery service's own folder.
 pub const SCRIPT_LOG: &str = "/skyward/run/install-script.log";
 
+/// One image inside a zip of partition images, as the zip names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BundleImage {
+    /// Its index in the zip archive.
+    pub index: usize,
+    /// Its path inside the zip.
+    pub entry: String,
+    /// The file name it will be flashed under, which decides the partition
+    /// for images that say nothing of where they go themselves.
+    pub name: String,
+    /// Its size in the zip's directory, uncompressed.
+    pub size: u64,
+}
+
+/// A zip of partition images: fastboot-style `boot.img`, `vendor_boot.img`
+/// and the like, with no update payload and no install script.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bundle {
+    pub images: Vec<BundleImage>,
+}
+
+/// Which slots a picked bundle image goes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BundleSlots {
+    Current,
+    Other,
+    Both,
+}
+
+impl BundleSlots {
+    pub const ALL: [BundleSlots; 3] = [BundleSlots::Current, BundleSlots::Other, BundleSlots::Both];
+
+    pub fn slots(self, place: Place, current: Slot) -> Vec<Slot> {
+        match (place, self) {
+            (Place::Single, _) => Vec::new(),
+            (Place::Logical, _) | (Place::Slotted, BundleSlots::Current) => vec![current],
+            (Place::Slotted, BundleSlots::Other) => vec![current.other()],
+            (Place::Slotted, BundleSlots::Both) => vec![Slot::A, Slot::B],
+        }
+    }
+}
+
 /// What the screen asks of an install besides the package.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Options {
@@ -115,6 +157,12 @@ pub enum Event {
     /// it can go to, those the image points to first, each with the room it
     /// has for the image.
     Image { kind: ImageKind, size: u64, partitions: Vec<Candidate> },
+    /// A zip of partition images, held until [`Command::FlashBundle`]
+    /// names the ones to write and the slots.
+    Bundle { images: Vec<BundleImage> },
+    /// The next image of a bundle is being prepared and written: its
+    /// sequence number, the number of images picked, and its file name.
+    BundleImage { index: usize, count: usize, name: String },
     /// A zip that installs itself by running the script inside it, held
     /// until [`Command::Install`]: a script may write over any partition,
     /// so it always waits.
@@ -194,6 +242,9 @@ pub enum Outcome {
     /// The image is in the partition of these slots; of none, where the
     /// phone has the partition once.
     Flashed { partition: String, slots: Vec<Slot> },
+    /// Every picked image of a bundle went in; their partitions, in the
+    /// order they were written.
+    FlashedMany { partitions: Vec<String> },
     /// The install script ran to its end; `wipe_cache` when it asked for
     /// the cache partition to be erased after.
     Ran { wipe_cache: bool },
@@ -300,6 +351,10 @@ pub enum Command {
     /// the slot it runs from where it is a logical one, and in no slot
     /// where it has it once.
     Flash { partition: String, slots: Vec<Slot> },
+    /// Write the picked images of the zip held in [`Event::Bundle`] to
+    /// their own partitions, in the zip's order, to these slots where the
+    /// partition has two.
+    FlashBundle { entries: Vec<String>, slots: BundleSlots },
     /// Install the update held in [`Event::Ready`], or run the script held
     /// in [`Event::Script`].
     Install,

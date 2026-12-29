@@ -236,6 +236,28 @@ impl App {
                     self.refresh();
                 }
             }
+            Action::BundleImage(k) => {
+                if let Install::BundleChoosing(bundle) = &mut self.state.install
+                    && let Some(on) = bundle.chosen.get_mut(k)
+                {
+                    *on = !*on;
+                    self.state.confirm = 0.0;
+                    self.refresh();
+                }
+            }
+            Action::BundleAll(on) => {
+                if let Install::BundleChoosing(bundle) = &mut self.state.install {
+                    bundle.chosen.fill(on);
+                    self.state.confirm = 0.0;
+                    self.refresh();
+                }
+            }
+            Action::BundleSlots(slots) => {
+                if let Install::BundleChoosing(bundle) = &mut self.state.install {
+                    bundle.slots = slots;
+                    self.refresh();
+                }
+            }
             Action::SystemSize(k) => {
                 if let Install::SystemChoosing(choice) = &mut self.state.install {
                     choice.size = k;
@@ -1285,6 +1307,14 @@ impl App {
                     fx.push(Effect::Flash { partition: name.clone(), place, pick: choice.pick });
                     self.state.install = Install::Flashing { partition: name, stage: None };
                     self.refresh();
+                } else if let Install::BundleChoosing(bundle) = &self.state.install {
+                    let entries = bundle.chosen_entries();
+                    if !entries.is_empty() {
+                        let count = entries.len();
+                        fx.push(Effect::FlashBundle { entries, slots: bundle.slots });
+                        self.state.install = Install::BundleFlashing { index: 0, count, name: String::new(), stage: None };
+                        self.refresh();
+                    }
                 }
             }
             Confirm::SwitchSystem => {

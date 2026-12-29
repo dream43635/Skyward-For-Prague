@@ -3933,6 +3933,9 @@ impl Pages<'_> {
                 let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
                 self.installer.as_ref().context("no installer holds an image")?.flash(partition, pick.slots(place, slot));
             }
+            Effect::FlashBundle { entries, slots } => {
+                self.installer.as_ref().context("no installer holds a bundle")?.flash_bundle(entries, slots);
+            }
             Effect::Cancel => self.cancel_install(now)?,
             Effect::ReadMounts => self.app.set_mounts(self.mounts()),
             Effect::ReadSlots => self.app.set_boot_slots(read_slots()),

@@ -81,6 +81,9 @@ pub enum Install {
     Checking { size: u64, stage: Option<Stage> },
     /// An image waits to be told where it goes.
     Choosing(Choice),
+    /// A zip of partition images: each image is ticked or not, the phone's
+    /// slots are picked, and nothing is written until the user agrees.
+    BundleChoosing(BundleChoice),
     /// An update waits for the user to agree: the version it brings, and
     /// whether all user data is erased after it.
     Confirming { version: Option<String>, wipe: bool },
@@ -88,6 +91,9 @@ pub enum Install {
     /// system.
     Updating { version: Option<String>, stage: Option<Stage>, overwriting: bool },
     Flashing { partition: String, stage: Option<Stage> },
+    /// A bundle is being checked, unpacked, or its chosen images written;
+    /// `name` is the image being written and `count` how many were chosen.
+    BundleFlashing { index: usize, count: usize, name: String, stage: Option<Stage> },
     /// A zip with an install script waits for the user to agree to run it.
     ConfirmingScript,
     /// A system to install beside the installed one waits for the room its
@@ -134,6 +140,26 @@ pub struct Choice {
     /// tapped where the image points to none it fits in.
     pub partition: Option<usize>,
     pub pick: Pick,
+}
+
+/// A partition bundle being picked over. Every image starts ticked, so one
+/// swipe flashes the whole bundle; tapping rows chooses just some of them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BundleChoice {
+    pub images: Vec<BundleImage>,
+    pub chosen: Vec<bool>,
+    pub slots: BundleSlots,
+}
+
+impl BundleChoice {
+    pub fn new(images: Vec<BundleImage>) -> BundleChoice {
+        let chosen = vec![true; images.len()];
+        BundleChoice { images, chosen, slots: BundleSlots::Current }
+    }
+
+    pub fn chosen_entries(&self) -> Vec<String> {
+        self.images.iter().zip(&self.chosen).filter(|(_, on)| **on).map(|(image, _)| image.entry.clone()).collect()
+    }
 }
 
 impl Choice {
@@ -264,7 +290,17 @@ impl App {
         if matches!(ev, Event::Wipe | Event::Reboot(_)) {
             return;
         }
-        if matches!(ev, Event::Image { .. } | Event::Ready { .. } | Event::Script | Event::System { .. } | Event::Done(_) | Event::Finished(_)) {
+        if matches!(
+            ev,
+            Event::Image { .. }
+                | Event::Bundle { .. }
+                | Event::BundleImage { .. }
+                | Event::Ready { .. }
+                | Event::Script
+                | Event::System { .. }
+                | Event::Done(_)
+                | Event::Finished(_)
+        ) {
             self.wake(now);
         }
         let install = &mut self.state.install;
@@ -279,6 +315,10 @@ impl App {
                 }
             }
             Event::Image { kind, size, partitions } => *install = Install::Choosing(Choice::new(kind, size, partitions)),
+            Event::Bundle { images } => *install = Install::BundleChoosing(BundleChoice::new(images)),
+            Event::BundleImage { index, count, name } => {
+                *install = Install::BundleFlashing { index, count, name, stage: None };
+            }
             Event::Script => *install = Install::ConfirmingScript,
             Event::System { name, version, sizes } => *install = Install::SystemChoosing(SystemChoice { name, version, sizes, size: 0 }),
             Event::Running => {
@@ -296,6 +336,7 @@ impl App {
                 Install::Checking { stage: shown, .. }
                 | Install::Updating { stage: shown, .. }
                 | Install::Flashing { stage: shown, .. }
+                | Install::BundleFlashing { stage: shown, .. }
                 | Install::Scripting { stage: shown, .. }
                 | Install::Systeming { stage: shown, .. } => *shown = Some(stage),
                 _ => {}
@@ -310,6 +351,10 @@ impl App {
                     (Outcome::Failed(_), Install::Flashing { partition, stage: Some(Stage::Resizing) }) => Some(Damage::Partition(partition.clone())),
                     (Outcome::Failed(_), Install::Flashing { partition, stage: Some(Stage::Flashing { done, .. }) }) if *done > 0 => {
                         Some(Damage::Partition(partition.clone()))
+                    }
+                    (Outcome::Failed(_), Install::BundleFlashing { name, stage: Some(Stage::Resizing), .. }) => Some(Damage::Partition(name.clone())),
+                    (Outcome::Failed(_), Install::BundleFlashing { name, stage: Some(Stage::Flashing { done, .. }), .. }) if *done > 0 => {
+                        Some(Damage::Partition(name.clone()))
                     }
                     (Outcome::Failed(_), Install::Scripting { running: true, .. }) => Some(Damage::Script),
                     _ => None,
