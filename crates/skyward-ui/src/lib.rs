@@ -1,4 +1,4 @@
-pub mod app;
+﻿pub mod app;
 pub mod background;
 pub mod canvas;
 pub mod charge;
@@ -13,6 +13,8 @@ pub mod geom;
 pub mod glow;
 pub mod icons;
 pub mod k90;
+#[cfg(target_os = "android")]
+pub mod aera;
 pub mod lang;
 pub mod line;
 pub mod motion;

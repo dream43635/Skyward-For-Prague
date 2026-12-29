@@ -2880,9 +2880,11 @@ dependencies = [
  "icu_plurals",
  "jiff",
  "libc",
+ "liblzma",
  "png 0.17.16",
  "proc-macro2",
  "quote",
+ "ring",
  "serde",
  "serde_json",
  "skyward-info",
@@ -2892,12 +2894,14 @@ dependencies = [
  "skyward-vab",
  "svgtypes",
  "syn 2.0.119",
+ "tempfile",
  "tiny-skia",
  "toml",
  "ttf-parser",
  "unicode-script",
  "unicode-width",
  "vt100",
+ "zip 8.6.0",
 ]
 
 [[package]]

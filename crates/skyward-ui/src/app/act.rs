@@ -8,6 +8,11 @@ impl App {
         let l = self.state.lang;
         match action {
             Action::Open(s) => {
+                if s == Screen::Aera {
+                    crate::aera::stop();
+                    self.state.aera = crate::aera::scan();
+                    self.state.aera.page = None;
+                }
                 if s == Screen::K90 {
                     // The built-in K90 Max plugin samples its hardware when
                     // entering the page; refreshing samples it again.
@@ -492,6 +497,35 @@ impl App {
                 self.refresh();
             }
             Action::K90Haptic => return vec![Effect::Haptic],
+            Action::AeraLaunch(index) => {
+                match crate::aera::launch(index, "zh-Hans") {
+                    Ok(()) => {
+                        let first = crate::aera::pump(std::time::Duration::from_millis(1600));
+                        self.state.aera.page = first.or_else(crate::aera::current_page);
+                        self.state.aera.error = crate::aera::status().1;
+                        self.open(Screen::AeraPlugin);
+                    }
+                    Err(e) => {
+                        self.state.aera.error = Some(e.clone());
+                        let msg = format!("{}: {e}", l.among("插件启动失败", "外掛啟動失敗", "Plugin failed to start"));
+                        self.say(&msg, now);
+                        self.refresh();
+                    }
+                }
+            }
+            Action::AeraButton(id) => {
+                if let Err(e) = crate::aera::send_action(id) {
+                    let msg = format!("{}: {e}", l.among("插件操作失败", "外掛操作失敗", "Plugin action failed"));
+                    self.say(&msg, now);
+                } else {
+                    let next = crate::aera::pump(std::time::Duration::from_millis(1800));
+                    if let Some(page) = next {
+                        self.state.aera.page = Some(page);
+                    }
+                    self.state.aera.error = crate::aera::status().1;
+                }
+                self.refresh();
+            }
             Action::BackupPart(k) => {
                 self.state.backup[k].toggle();
                 self.refresh();

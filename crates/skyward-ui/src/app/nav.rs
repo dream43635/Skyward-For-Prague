@@ -96,6 +96,28 @@ impl App {
             self.refresh();
             return fx;
         }
+        if self.screen() == Screen::AeraPlugin {
+            match crate::aera::send_back() {
+                Ok(true) => {
+                    if let Some(page) = crate::aera::pump(std::time::Duration::from_millis(1800)) {
+                        self.state.aera.page = Some(page);
+                    }
+                    self.state.aera.error = crate::aera::status().1;
+                    self.refresh();
+                    return fx;
+                }
+                Err(e) => {
+                    let msg = format!("{}: {e}", self.state.lang.among("插件操作失败", "外掛操作失敗", "Plugin action failed"));
+                    self.say(&msg, now);
+                    return fx;
+                }
+                Ok(false) => {
+                    crate::aera::stop();
+                    self.state.aera.page = None;
+                    self.state.aera.error = None;
+                }
+            }
+        }
         if self.split_active() && self.stack.len() <= 2 {
             if self.screen() == Screen::Search {
                 let prev = self.split.as_mut().and_then(|sp| sp.before_search.take()).unwrap_or(Screen::About);

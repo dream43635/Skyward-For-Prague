@@ -244,6 +244,10 @@ pub enum Screen {
     /// Built-in K90 Max (prague) hardware plugin: a small AERA-style lab
     /// bundled with this recovery rather than a generic plugin host.
     K90,
+    /// Third-party AERA plugins found in Skyward/plugin.
+    Aera,
+    /// A running Host API 2 declarative UI worker.
+    AeraPlugin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -384,6 +388,10 @@ pub enum Action {
     K90Performance,
     /// Play the recovery's short haptic test pulse.
     K90Haptic,
+    /// Load the AERA package at this position in the scanned catalogue.
+    AeraLaunch(usize),
+    /// Send an AERA button action.
+    AeraButton(u32),
     /// Tick or untick a part of the backup, by its place in
     /// [`BACKUP_PARTS`].
     BackupPart(usize),

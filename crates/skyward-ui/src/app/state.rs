@@ -54,6 +54,8 @@ pub struct State {
     /// Last snapshot from the built-in K90 Max hardware plugin; none until
     /// its page is opened or refreshed.
     pub k90: Option<crate::k90::Report>,
+    /// Third-party AERA plugin catalogue and the currently shown worker page.
+    pub aera: crate::aera::Ui,
     /// The screen's brightness, as a share of the panel's normal maximum.
     pub brightness: f32,
     /// How long the screen stays on with nothing touched, by its place in
@@ -358,6 +360,7 @@ impl Default for State {
             cd_end: None,
             torch_on: false,
             k90: None,
+            aera: crate::aera::Ui::default(),
             brightness: START_BRIGHTNESS,
             // Two minutes.
             screen_off: 3,

@@ -5,6 +5,7 @@ use crate::app::{
     Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, slider_place, starting,
 };
+use crate::aera::AeraRow;
 use crate::canvas::Canvas;
 use crate::color::Rgba;
 use crate::editor::{self, EditAct, EditPart, Under};
@@ -93,6 +94,8 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Modules => modules(cx),
         Screen::Apps => apps(cx),
         Screen::K90 => k90(cx),
+        Screen::Aera => aera(cx),
+        Screen::AeraPlugin => aera_plugin(cx),
         Screen::Files => files(cx),
         Screen::FileInfo => file_info(cx),
         Screen::Permissions => permissions(cx),
@@ -517,6 +520,7 @@ pub fn tools(cx: &Ctx) -> Frame {
         Row::new(l.among("模块管理", "模組管理", "Modules")).icon(PURPLE, Icon::Gear),
         Row::new(l.among("应用管理", "應用管理", "Apps")).icon(BLUE, Icon::Layers),
         Row::new("AERA · K90 Max").icon(ORANGE, Icon::Battery),
+        Row::new("AERA · 第三方插件").icon(ORANGE, Icon::Folder),
     ]);
     let out = hits(&list.rows, &[
         Action::Open(Screen::Files),
@@ -526,6 +530,7 @@ pub fn tools(cx: &Ctx) -> Frame {
         Action::Open(Screen::Modules),
         Action::Open(Screen::Apps),
         Action::Open(Screen::K90),
+        Action::Open(Screen::Aera),
     ]);
     Frame::new(t, c, out, l.among("工具", "工具", "Tools"), top)
 }
@@ -703,6 +708,109 @@ fn short_cn_name(desc: &str) -> Option<String> {
     }
     Some(cut)
 }
+/// Catalogue of third-party AERA Host API 2 packages in Skyward/plugin.
+pub fn aera(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = page(cx);
+    let top = t.m.content_top;
+    let title = l.among("AERA 第三方插件", "AERA 第三方外掛", "AERA third-party plugins");
+    let mut y = widgets::paragraph(&mut c, t, f, top, l.among(
+        "从内部存储 Skyward/plugin 读取 AERA Host API 2 插件（.aerap）。第三方插件以恢复模式 root 运行，请只安装你信任的来源。",
+        "從內部儲存 Skyward/plugin 讀取 AERA Host API 2 外掛（.aerap）。第三方外掛以恢復模式 root 執行，請只安裝你信任的來源。",
+        "Loads AERA Host API 2 packages (.aerap) from Skyward/plugin on internal storage. Third-party plugins run as recovery root: install only sources you trust.",
+    ));
+    if let Some(err) = &s.aera.error {
+        y = widgets::footnote(&mut c, t, f, y + t.m.card_gap, err);
+    }
+    let mut out = Vec::new();
+    if s.aera.plugins.is_empty() {
+        y = widgets::section_first(&mut c, t, f, y + t.m.card_gap, l.among("尚未发现插件", "尚未發現外掛", "No plugins found"));
+        y = widgets::footnote(&mut c, t, f, y, l.among(
+            "把第三方 .aerap 放进 /sdcard/Skyward/plugin，再返回重新打开本页。当前只支持声明式 UI 类型（ARM64）。",
+            "把第三方 .aerap 放進 /sdcard/Skyward/plugin，再返回重新開啟本頁。目前只支援宣告式 UI 類型（ARM64）。",
+            "Copy third-party .aerap packages into /sdcard/Skyward/plugin, go back and reopen this page. This build supports ARM64 declarative UI workers.",
+        ));
+    } else {
+        y = widgets::section_first(&mut c, t, f, y + t.m.card_gap, l.among("已安装", "已安裝", "Installed"));
+        let labels: Vec<String> = s.aera.plugins.iter().map(|p| format!("{}  ·  v{}", p.name, p.version)).collect();
+        let details: Vec<String> = s.aera.plugins.iter().map(|p| {
+            let tag = if p.official { "官方签名" } else { "第三方 / 未签名" };
+            if p.description.is_empty() { tag.to_string() } else { format!("{tag} · {}", p.description.replace('\n', " ")) }
+        }).collect();
+        let rows: Vec<Row> = labels.iter().zip(&details).map(|(name, detail)| Row::new(name.as_str()).subtitle(detail.as_str()).trail(Trail::Arrow)).collect();
+        let list = widgets::list(&mut c, t, f, y, &rows);
+        out.extend(list.rows.iter().enumerate().map(|(i, &rect)| Hit { rect, action: Action::AeraLaunch(i) }));
+        y = list.bottom;
+    }
+    Frame::new(t, fit(c, t, y), out, title, top)
+}
+
+/// Declarative UI page pushed by a third-party AERA worker.
+pub fn aera_plugin(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let top = t.m.content_top;
+    let Some(page) = s.aera.page.as_ref() else {
+        let title = s.aera.plugins.first().map(|p| p.name.clone()).unwrap_or_else(|| "AERA 插件".into());
+        let y = widgets::paragraph(&mut c, t, f, top, "插件尚未返回页面。");
+        return Frame::new(t, fit(c, t, y), Vec::new(), title, top);
+    };
+    let mut out = Vec::new();
+    let mut y = if page.body.is_empty() { top } else { widgets::paragraph(&mut c, t, f, top, &page.body) };
+    if !page.status.is_empty() {
+        y = widgets::footnote(&mut c, t, f, y + t.m.card_gap, &page.status);
+    }
+    let mut i = 0;
+    while i < page.rows.len() {
+        if let AeraRow::Section(heading) = &page.rows[i] {
+            y = widgets::section_first(&mut c, t, f, y + t.m.card_gap, heading);
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < page.rows.len() && !matches!(page.rows[i], AeraRow::Section(_)) { i += 1; }
+        let values: Vec<String> = page.rows[start..i].iter().map(|row| match row {
+            AeraRow::Metric { value, .. } => value.clone(),
+            AeraRow::Progress { progress, .. } => format!("{}%", progress / 100),
+            AeraRow::TextInput { value, .. } => value.clone(),
+            AeraRow::Section(_) => String::new(),
+        }).collect();
+        let rows: Vec<Row> = page.rows[start..i].iter().zip(&values).map(|(row, value)| match row {
+            AeraRow::Metric { title, .. } => Row::new(title.as_str()).trail(Trail::Value(value.as_str())),
+            AeraRow::Progress { title, detail, .. } => {
+                let mut r = Row::new(title.as_str()).trail(Trail::Value(value.as_str()));
+                if !detail.is_empty() { r = r.subtitle(detail.as_str()); }
+                r
+            }
+            AeraRow::TextInput { title, placeholder, .. } => {
+                let shown = if value.is_empty() { placeholder.as_str() } else { value.as_str() };
+                Row::new(title.as_str()).trail(Trail::Value(shown))
+            }
+            AeraRow::Section(_) => Row::new(""),
+        }).collect();
+        y = widgets::list(&mut c, t, f, y, &rows).bottom;
+    }
+    if !page.buttons.is_empty() {
+        let rows: Vec<Row> = page.buttons.iter().map(|b| {
+            let mut r = Row::new(b.title.as_str()).trail(if b.disabled { Trail::None } else { Trail::Arrow });
+            if !b.detail.is_empty() { r = r.subtitle(b.detail.as_str()); }
+            r
+        }).collect();
+        let list = widgets::list(&mut c, t, f, y + t.m.card_gap, &rows);
+        for (row, button) in list.rows.iter().zip(&page.buttons) {
+            if !button.disabled { out.push(Hit { rect: *row, action: Action::AeraButton(button.id) }); }
+        }
+        y = list.bottom;
+    }
+    if let Some(err) = &s.aera.error {
+        y = widgets::footnote(&mut c, t, f, y + t.m.card_gap, err);
+    }
+    if page.buttons.is_empty() && page.rows.is_empty() && !s.aera.plugins.is_empty() {
+        y = widgets::footnote(&mut c, t, f, y + t.m.card_gap, l.among("插件页面为空，可点左上角返回。", "外掛頁面為空，可點左上角返回。", "The plugin returned an empty page. Tap back to leave."));
+    }
+    Frame::new(t, fit(c, t, y), out, page.title.clone(), top)
+}
+
 pub fn modules(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = long_page(cx);
