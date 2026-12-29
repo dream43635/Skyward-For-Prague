@@ -92,6 +92,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Tools => tools(cx),
         Screen::Modules => modules(cx),
         Screen::Apps => apps(cx),
+        Screen::K90 => k90(cx),
         Screen::Files => files(cx),
         Screen::FileInfo => file_info(cx),
         Screen::Permissions => permissions(cx),
@@ -515,6 +516,7 @@ pub fn tools(cx: &Ctx) -> Frame {
             })),
         Row::new(l.among("模块管理", "模組管理", "Modules")).icon(PURPLE, Icon::Gear),
         Row::new(l.among("应用管理", "應用管理", "Apps")).icon(BLUE, Icon::Layers),
+        Row::new("AERA · K90 Max").icon(ORANGE, Icon::Battery),
     ]);
     let out = hits(&list.rows, &[
         Action::Open(Screen::Files),
@@ -523,8 +525,148 @@ pub fn tools(cx: &Ctx) -> Frame {
         Action::Torch,
         Action::Open(Screen::Modules),
         Action::Open(Screen::Apps),
+        Action::Open(Screen::K90),
     ]);
     Frame::new(t, c, out, l.among("工具", "工具", "Tools"), top)
+}
+
+/// Draw read-only label/value rows for the built-in K90 Max plugin.
+fn k90_readings(c: &mut Canvas, t: &Theme, f: &Fonts, y: f32, pairs: &[(String, String)]) -> f32 {
+    let rows: Vec<Row> = pairs
+        .iter()
+        .map(|(label, value)| Row::new(label.as_str()).trail(Trail::Value(value.as_str())))
+        .collect();
+    widgets::list(c, t, f, y, &rows).bottom
+}
+
+/// AERA-style built-in plugin page for the REDMI K90 Max (prague) only.
+///
+/// This page is hosted directly by the recovery and deliberately stays
+/// inside the hardware interfaces that exist in recovery. It is not a
+/// generic .aerap loader or a promise of Android-side tuning.
+pub fn k90(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let intro = l.among(
+        "内建插件 · K90 Max 硬件实验室 v1.0\n仅适用于 prague（K90 Max）。读数直接来自当前恢复模式的内核与传感器，不写入系统设置。",
+        "內建外掛 · K90 Max 硬體實驗室 v1.0\n僅適用於 prague（K90 Max）。讀數直接來自目前恢復模式的核心與感測器，不寫入系統設定。",
+        "Built-in plugin · K90 Max Hardware Lab v1.0\nPrague only. Readings come straight from the kernel and sensors in this recovery session and change no Android settings.",
+    );
+    let mut y = widgets::paragraph(&mut c, t, f, top, intro);
+    let report = s.k90.as_ref();
+    if let Some(r) = report {
+        // Battery and charging.
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        if let Some(b) = &r.battery {
+            pairs.push((
+                l.among("电量", "電量", "Battery").into(),
+                format!("{}% · {}", b.level, fmt::charge(l, b.charge)),
+            ));
+            if let Some(tenths) = b.temp.or_else(|| r.battery_zone_c.map(|c| (c * 10.0).round() as i32)) {
+                pairs.push((l.among("电池温度", "電池溫度", "Battery temp").into(), format!("{:.1} °C", tenths as f32 / 10.0)));
+            }
+            if let Some(ma) = r.current_ma {
+                pairs.push((l.among("电池电流", "電池電流", "Battery current").into(), format!("{ma} mA")));
+            }
+            if let Some(w) = r.power_w {
+                pairs.push((l.among("电池侧功率", "電池側功率", "Battery-side power").into(), format!("{w:.2} W")));
+            }
+            if let Some(uv) = b.voltage {
+                pairs.push((l.among("电池电压", "電池電壓", "Battery voltage").into(), format!("{:.3} V", uv as f32 / 1.0e6)));
+            }
+            if let Some(cycles) = b.cycles {
+                pairs.push((l.among("循环次数", "循環次數", "Charge cycles").into(), l.among(format!("{cycles} 次"), format!("{cycles} 次"), format!("{cycles} cycles"))));
+            }
+            if let (Some(full), Some(design)) = (b.full, b.design) {
+                pairs.push((
+                    l.among("满充 / 设计容量", "滿充 / 設計容量", "Full / design capacity").into(),
+                    format!("{} / {} mAh", full / 1000, design / 1000),
+                ));
+            }
+            if let Some(health) = &b.health {
+                let shown = if health.eq_ignore_ascii_case("good") {
+                    l.among("良好", "良好", "Good")
+                } else {
+                    health.as_str()
+                };
+                pairs.push((l.among("电池健康", "電池健康", "Battery health").into(), shown.to_string()));
+            }
+        } else {
+            pairs.push((l.among("电池", "電池", "Battery").into(), l.among("未能读取", "無法讀取", "Unavailable").into()));
+        }
+        y = widgets::section_first(&mut c, t, f, y + t.m.card_gap, l.among("电池与充电", "電池與充電", "Battery & charging"));
+        y = k90_readings(&mut c, t, f, y, &pairs);
+
+        // Thermal zones that the recovery kernel exposes.
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        if let Some(celsius) = r.charger_zone_c {
+            pairs.push((l.among("充电芯片", "充電晶片", "Charging IC").into(), format!("{celsius:.1} °C")));
+        }
+        if let Some(celsius) = r.wifi_zone_c {
+            pairs.push((l.among("Wi-Fi 最高温", "Wi-Fi 最高溫", "Wi-Fi max").into(), format!("{celsius:.1} °C")));
+        }
+        for (name, celsius) in &r.other_zones {
+            pairs.push((name.clone(), format!("{celsius:.1} °C")));
+        }
+        if !pairs.is_empty() {
+            y = widgets::section_first(&mut c, t, f, y + t.m.card_gap, l.among("温度", "溫度", "Temperatures"));
+            y = k90_readings(&mut c, t, f, y, &pairs);
+        }
+
+        // Display and touch identification.
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        if let Some(code) = &r.panel_vendor {
+            pairs.push((l.among("屏幕面板厂商代码", "螢幕面板廠商代碼", "Panel vendor code").into(), code.clone()));
+        }
+        if let Some(code) = &r.panel_display {
+            pairs.push((l.among("面板显示类型代码", "面板顯示類型代碼", "Panel display code").into(), code.clone()));
+        }
+        if let Some(code) = &r.touch_vendor {
+            pairs.push((l.among("触控 IC 厂商代码", "觸控 IC 廠商代碼", "Touch IC vendor code").into(), code.clone()));
+        }
+        if let Some((w, h)) = cx.info.panel {
+            pairs.push((l.among("面板分辨率", "面板解析度", "Panel resolution").into(), format!("{w} × {h}")));
+        }
+        if !pairs.is_empty() {
+            y = widgets::section_first(&mut c, t, f, y + t.m.card_gap, l.among("屏幕与触控", "螢幕與觸控", "Display & touch"));
+            y = k90_readings(&mut c, t, f, y, &pairs);
+        }
+
+        // The one tuning switch: temporary recovery CPU governor.
+        y = widgets::section_first(&mut c, t, f, y + t.m.card_gap, l.among("性能与操作", "效能與操作", "Performance & actions"));
+        let perf = r.performance();
+        let perf_sub = if perf {
+            l.among("已固定性能调频，可能更热、更耗电；重启恢复", "已固定效能調頻，可能更熱、更耗電；重新啟動恢復", "Performance governor is pinned; warmer and thirstier until restart")
+        } else {
+            l.among("临时固定 CPU 性能调频；重启恢复，不写系统设置", "暫時固定 CPU 效能調頻；重新啟動恢復，不寫系統設定", "Temporarily pin CPU performance; resets on restart, no Android setting changed")
+        };
+        let rows = [
+            Row::new(l.among("性能模式", "效能模式", "Performance mode")).subtitle(perf_sub).trail(Trail::Switch(perf)),
+            Row::new(l.among("刷新硬件读数", "重新整理硬體讀數", "Refresh hardware readings")).trail(Trail::Arrow),
+            Row::new(l.among("手电筒", "手電筒", "Flashlight"))
+                .subtitle(l.among("K90 三摄闪光灯（接工具页同一开关）", "K90 三鏡閃光燈（與工具頁同一開關）", "K90 triple flash (same switch as Tools)"))
+                .trail(Trail::Switch(s.torch_on)),
+            Row::new(l.among("触觉反馈测试", "觸覺回饋測試", "Haptic feedback test"))
+                .subtitle(l.among("播放一次短促的震动反馈", "播放一次短促的震動回饋", "Play one short vibration pulse"))
+                .trail(Trail::Arrow),
+        ];
+        let list = widgets::list(&mut c, t, f, y, &rows);
+        out.extend(hits(&list.rows, &[Action::K90Performance, Action::K90Refresh, Action::Torch, Action::K90Haptic]));
+        y = list.bottom;
+    } else {
+        y = widgets::section_first(&mut c, t, f, y + t.m.card_gap, l.among("插件", "外掛", "Plugin"));
+        y = widgets::footnote(&mut c, t, f, y, l.among("尚无硬件读数，请返回后重新打开。", "尚無硬體讀數，請返回後重新開啟。", "No readings yet. Go back and reopen the plugin."));
+        let _ = &mut out;
+    }
+    let note = l.among(
+        "这是随 Skyward 打包的 K90 Max 专属内建插件，不加载外部 .aerap。恢复模式未加载风扇驱动，因此这里不提供风扇转速或调速；其余恢复功能不受影响。",
+        "這是隨 Skyward 打包的 K90 Max 專屬內建外掛，不載入外部 .aerap。恢復模式未載入風扇驅動，因此這裡不提供風扇轉速或調速；其餘恢復功能不受影響。",
+        "This is a built-in plugin shipped with Skyward for K90 Max only; it does not load external .aerap packages. The recovery kernel does not load the fan driver, so fan speed and fan control are deliberately absent.",
+    );
+    let bottom = widgets::footnote(&mut c, t, f, y + t.m.card_gap, note);
+    Frame::new(t, fit(c, t, bottom), out, "AERA · K90 Max", top)
 }
 
 /// The modules page: the kernel modules the recovery loads at start, and

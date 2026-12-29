@@ -241,6 +241,9 @@ pub enum Screen {
     /// A network added by hand: its name, how it is protected and its
     /// password, typed on the screen's keyboard.
     WlanAdd,
+    /// Built-in K90 Max (prague) hardware plugin: a small AERA-style lab
+    /// bundled with this recovery rather than a generic plugin host.
+    K90,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -375,6 +378,12 @@ pub enum Action {
     ClockCountdownAdjust(i64),
     /// Turn the torch on or off.
     Torch,
+    /// Re-read the K90 Max hardware interfaces.
+    K90Refresh,
+    /// Toggle the temporary recovery CPU performance governor.
+    K90Performance,
+    /// Play the recovery's short haptic test pulse.
+    K90Haptic,
     /// Tick or untick a part of the backup, by its place in
     /// [`BACKUP_PARTS`].
     BackupPart(usize),

@@ -51,6 +51,9 @@ pub struct State {
     pub cd_end: Option<i64>,
     /// Whether the torch was turned on from the tools page.
     pub torch_on: bool,
+    /// Last snapshot from the built-in K90 Max hardware plugin; none until
+    /// its page is opened or refreshed.
+    pub k90: Option<crate::k90::Report>,
     /// The screen's brightness, as a share of the panel's normal maximum.
     pub brightness: f32,
     /// How long the screen stays on with nothing touched, by its place in
@@ -354,6 +357,7 @@ impl Default for State {
             cd_left: 300,
             cd_end: None,
             torch_on: false,
+            k90: None,
             brightness: START_BRIGHTNESS,
             // Two minutes.
             screen_off: 3,

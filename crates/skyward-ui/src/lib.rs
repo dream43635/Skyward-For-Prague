@@ -12,6 +12,7 @@ pub mod font;
 pub mod geom;
 pub mod glow;
 pub mod icons;
+pub mod k90;
 pub mod lang;
 pub mod line;
 pub mod motion;

@@ -8,6 +8,11 @@ impl App {
         let l = self.state.lang;
         match action {
             Action::Open(s) => {
+                if s == Screen::K90 {
+                    // The built-in K90 Max plugin samples its hardware when
+                    // entering the page; refreshing samples it again.
+                    self.state.k90 = Some(crate::k90::read());
+                }
                 if s == Screen::Search && self.screen() == Screen::Home && !self.split_active() {
                     // The bar moves up from where it stands unfolded: a
                     // page easing there for the keys gets there at once.
@@ -461,6 +466,32 @@ impl App {
                 }
                 self.refresh();
             }
+            Action::K90Refresh => {
+                self.state.k90 = Some(crate::k90::read());
+                self.refresh();
+            }
+            Action::K90Performance => {
+                let on = self.state.k90.as_ref().is_some_and(|r| r.performance());
+                match crate::k90::set_performance(!on) {
+                    Ok(()) => {
+                        let after = crate::k90::read();
+                        let msg = if after.performance() {
+                            l.among("性能模式已开启，恢复模式重启后失效", "效能模式已開啟，恢復模式重新啟動後失效", "Performance mode on until the next restart")
+                        } else {
+                            l.among("已恢复 schedutil 调频", "已恢復 schedutil 調頻", "Restored the schedutil governor")
+                        };
+                        self.state.k90 = Some(after);
+                        self.say(msg, now);
+                    }
+                    Err(e) => {
+                        let msg = format!("{}: {e}", l.among("调频失败", "調頻失敗", "Could not change the governor"));
+                        self.say(&msg, now);
+                        self.state.k90 = Some(crate::k90::read());
+                    }
+                }
+                self.refresh();
+            }
+            Action::K90Haptic => return vec![Effect::Haptic],
             Action::BackupPart(k) => {
                 self.state.backup[k].toggle();
                 self.refresh();
