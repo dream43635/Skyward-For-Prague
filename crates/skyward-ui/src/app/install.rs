@@ -149,12 +149,21 @@ pub struct BundleChoice {
     pub images: Vec<BundleImage>,
     pub chosen: Vec<bool>,
     pub slots: BundleSlots,
+    /// These images are rebuilt from the operations of a payload update
+    /// package, rather than unpacked from files in a zip.
+    pub payload: bool,
 }
 
 impl BundleChoice {
     pub fn new(images: Vec<BundleImage>) -> BundleChoice {
         let chosen = vec![true; images.len()];
-        BundleChoice { images, chosen, slots: BundleSlots::Current }
+        BundleChoice { images, chosen, slots: BundleSlots::Current, payload: false }
+    }
+
+    pub fn from_payload(images: Vec<BundleImage>) -> BundleChoice {
+        let mut choice = BundleChoice::new(images);
+        choice.payload = true;
+        choice
     }
 
     pub fn chosen_entries(&self) -> Vec<String> {
@@ -294,6 +303,7 @@ impl App {
             ev,
             Event::Image { .. }
                 | Event::Bundle { .. }
+                | Event::Payload { .. }
                 | Event::BundleImage { .. }
                 | Event::Ready { .. }
                 | Event::Script
@@ -316,6 +326,7 @@ impl App {
             }
             Event::Image { kind, size, partitions } => *install = Install::Choosing(Choice::new(kind, size, partitions)),
             Event::Bundle { images } => *install = Install::BundleChoosing(BundleChoice::new(images)),
+            Event::Payload { images } => *install = Install::BundleChoosing(BundleChoice::from_payload(images)),
             Event::BundleImage { index, count, name } => {
                 *install = Install::BundleFlashing { index, count, name, stage: None };
             }

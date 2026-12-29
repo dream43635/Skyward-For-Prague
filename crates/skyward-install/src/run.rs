@@ -28,6 +28,8 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -441,6 +443,10 @@ fn install<S>(ctx: &mut Context, mount: &Mount<S>, size: u64, file_name: Option<
     let package = package::identify(BufReader::with_capacity(1 << 16, file))?;
     let _ = kmsg(&format!("install: {}", describe(&package)));
     match package {
+        // A package chosen on the screen is flashed partition by partition,
+        // with the ones the user picked. One the system asked for, and a
+        // sideload, still go through the official update engine.
+        Package::Update(update) if matches!(ctx.origin, Origin::File) => flash_payload(ctx, &update),
         Package::Update(update) => update_system(ctx, mount, &update),
         // The system asks for packages that install themselves, as Android's
         // own recovery takes nothing else; an image needs someone to say
@@ -920,6 +926,117 @@ fn flash_target(
         }
     }
     Ok(())
+}
+
+/// Flash the partitions the user picked from a full payload update package.
+/// Each is rebuilt from the package into one temporary image, checked, and
+/// written before the next is extracted, so the large images are never all
+/// on storage at once. Only a package chosen on the screen takes this path;
+/// sideload and a package the system asked for still use update_engine.
+fn flash_payload(ctx: &mut Context, update: &Update) -> Result<Done> {
+    let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
+    if let Err(refusal) = package::check(update, &phone(slot)?) {
+        return Ok(Done::Decided(Outcome::Refused(refusal)));
+    }
+    if let Some(refusal) = short_of_charge(ctx.origin)? {
+        return Ok(Done::Decided(Outcome::Refused(refusal)));
+    }
+    let state = skyward_vab::snapshot_state()?;
+    if state != SnapshotState::None {
+        return Ok(Done::Decided(Outcome::Refused(Refusal::Pending(state))));
+    }
+    if ctx.shared.cancelled() {
+        return Ok(Done::Decided(Outcome::Cancelled));
+    }
+    let payload = unpayload::Payload::open(fuse::PACKAGE).context("read the update payload")?;
+    ensure!(!payload.is_incremental(), "incremental payloads need the old images and are not supported here");
+    let images: Vec<crate::BundleImage> = payload
+        .partitions()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, partition)| {
+            let size = unpayload::partition::new_size(partition)?;
+            Some(crate::BundleImage { index, entry: partition.partition_name.clone(), name: partition.partition_name.clone(), size })
+        })
+        .collect();
+    ensure!(!images.is_empty(), "the payload names no partition with an image size");
+    ctx.send(Event::Payload { images: images.clone() });
+    let (entries, pick) = match ctx.commands.recv() {
+        Ok(Command::FlashBundle { entries, slots }) => (entries, slots),
+        Ok(Command::Cancel) | Err(_) => return Ok(Done::Decided(Outcome::Cancelled)),
+        Ok(other) => bail!("a payload waiting for its partitions was told {other:?}"),
+    };
+    ensure!(!entries.is_empty(), "no partition was chosen from the payload");
+    let chosen: HashSet<&str> = entries.iter().map(String::as_str).collect();
+    ensure!(chosen.len() == entries.len(), "a partition was chosen more than once");
+    for entry in &entries {
+        ensure!(images.iter().any(|image| &image.entry == entry), "{entry} is not a partition in this payload");
+    }
+    let dir = PathBuf::from("/data/local/tmp").join(format!("skyward-payload-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).with_context(|| format!("make {}", dir.display()))?;
+    let result = (|| -> Result<Vec<String>> {
+        let mut flashed = Vec::new();
+        for (number, entry) in entries.iter().enumerate() {
+            let found = images.iter().find(|image| &image.entry == entry).with_context(|| format!("{entry} is not in the payload"))?;
+            ctx.send(Event::BundleImage { index: number, count: entries.len(), name: found.name.clone() });
+            let events = ctx.events.clone();
+            let seen = AtomicU64::new(0);
+            let total = AtomicU64::new(0);
+            let options = unpayload::ExtractOptions {
+                output_dir: dir.clone(),
+                partitions: vec![entry.clone()],
+                overwrite: true,
+                verify: true,
+                threads: NonZeroUsize::new(2),
+                memory_limit: 1 << 30,
+                ..unpayload::ExtractOptions::default()
+            };
+            let extracted = payload.extract(&options, &|event| match event {
+                unpayload::Event::Started { partitions } => {
+                    if let Some((_, work)) = partitions.first() {
+                        total.store(*work, Ordering::Relaxed);
+                    }
+                }
+                unpayload::Event::Progress { bytes, .. } => {
+                    let done = seen.fetch_add(bytes, Ordering::Relaxed).saturating_add(bytes);
+                    let total = total.load(Ordering::Relaxed);
+                    let _ = events.tell(Event::Progress(Stage::Extracting { done: done.min(total), total }));
+                }
+                unpayload::Event::Extracted(_) => {}
+            }).with_context(|| format!("extract partition {entry} from the payload"))?;
+            let extracted = extracted.into_iter().find(|image| image.partition == *entry).with_context(|| format!("the payload did not produce the image for {entry}"))?;
+            let work = total.load(Ordering::Relaxed);
+            ctx.send(Event::Progress(Stage::Extracting { done: work, total: work }));
+            let file = extracted.path;
+            let length = fs::metadata(&file).with_context(|| format!("measure {}", file.display()))?.len();
+            let mut open = File::open(&file).with_context(|| format!("open {}", file.display()))?;
+            let image = image::open(&mut open, length).with_context(|| format!("read {} as an image", entry))?;
+            let (partitions, _slot, block_dir) = prepare_image(ctx, &image, Some(&found.name), &file)?
+                .map_err(|refusal| anyhow!("{entry}: cannot be flashed on this phone ({refusal:?})"))?;
+            let candidate = partitions
+                .iter()
+                .find(|candidate| candidate.fits && candidate.target.likely)
+                .or_else(|| partitions.iter().find(|candidate| candidate.fits))
+                .with_context(|| format!("{entry}: no partition on this phone has room for it"))?;
+            let target = candidate.target.clone();
+            ensure!(target.name == found.name, "payload partition {entry} resolved to the different partition {}", target.name);
+            let slots = pick.slots(target.place, slot);
+            match target.place {
+                Place::Slotted => ensure!(!slots.is_empty(), "no slot chosen for {entry}"),
+                Place::Single => ensure!(slots.is_empty(), "{entry} is in no slot"),
+                Place::Logical => ensure!(slots == [slot], "{entry} is a logical partition of slot {slot:?}"),
+            }
+            flash_target(ctx, &file, &image, &block_dir, slot, &found.name, &target, &slots)
+                .with_context(|| format!("write {entry}"))?;
+            flashed.push(target.name.clone());
+            let _ = fs::remove_file(&file);
+        }
+        Ok(flashed)
+    })();
+    let _ = fs::remove_dir_all(&dir);
+    let partitions = result?;
+    Ok(Done::Decided(Outcome::FlashedMany { partitions }))
 }
 
 /// Flash the chosen images of a zip of partition images, each to the

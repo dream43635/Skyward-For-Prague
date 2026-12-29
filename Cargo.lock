@@ -2705,6 +2705,7 @@ dependencies = [
  "skyward-systems",
  "skyward-vab",
  "tempfile",
+ "unpayload",
  "x509-cert",
  "zerocopy",
  "zip 8.6.0",

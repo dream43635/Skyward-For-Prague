@@ -160,6 +160,11 @@ pub enum Event {
     /// A zip of partition images, held until [`Command::FlashBundle`]
     /// names the ones to write and the slots.
     Bundle { images: Vec<BundleImage> },
+    /// A full payload update package, whose partitions the user may pick:
+    /// each is named as its manifest names it, in manifest order, with the
+    /// size of the image it will be extracted to. Held until
+    /// [`Command::FlashBundle`] names the ones to write and the slots.
+    Payload { images: Vec<BundleImage> },
     /// The next image of a bundle is being prepared and written: its
     /// sequence number, the number of images picked, and its file name.
     BundleImage { index: usize, count: usize, name: String },
@@ -217,6 +222,9 @@ pub enum Stage {
     Resizing,
     /// An image is written and read back: bytes so far, of all.
     Flashing { done: u64, total: u64 },
+    /// A partition image is being rebuilt from the payload's operations:
+    /// bytes of operation data handled so far, of all for this partition.
+    Extracting { done: u64, total: u64 },
     /// The install script runs, as far as it says it is, in thousandths.
     Script { thousandths: u16 },
     /// The zip's signature is checked: bytes read so far of what it is a

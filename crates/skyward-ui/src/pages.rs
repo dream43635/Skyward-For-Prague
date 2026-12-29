@@ -1803,7 +1803,14 @@ fn update_stage(l: Lang, stage: Option<&Stage>) -> (String, Option<f32>) {
         Some(Stage::Finishing) => (l.pick(texts::installing::UPDATE_FINISHING).into(), None),
         Some(Stage::Reflashing { done, total }) => (l.pick(texts::installing::REFLASHING).into(), Some(*done as f32 / *total as f32)),
         Some(
-            Stage::Resizing | Stage::Flashing { .. } | Stage::Script { .. } | Stage::Signature { .. } | Stage::Allocating { .. } | Stage::Root { .. } | Stage::Storing,
+            Stage::Resizing
+                | Stage::Flashing { .. }
+                | Stage::Extracting { .. }
+                | Stage::Script { .. }
+                | Stage::Signature { .. }
+                | Stage::Allocating { .. }
+                | Stage::Root { .. }
+                | Stage::Storing,
         )
         | None => {
             (l.pick(texts::installing::GETTING_READY).into(), None)
@@ -2055,16 +2062,28 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
             }
         }
         Install::BundleChoosing(bundle) => {
-            let title = l.among("分区镜像包", "分區鏡像包", "Partition image bundle");
+            let title = if bundle.payload {
+                l.among("卡刷包 · 选择分区", "卡刷包 · 選擇分區", "OTA package · Choose partitions")
+            } else {
+                l.among("分区镜像包", "分區鏡像包", "Partition image bundle")
+            };
             let detail = s.package_name.as_deref().unwrap_or(title);
             let y = widgets::list(&mut c, t, f, top, &[standing(title, GREEN, Icon::Install, detail)]).bottom;
             let selected = bundle.chosen.iter().filter(|&&on| on).count();
             let count = bundle.images.len();
-            let summary = l.among(
-                format!("已选 {selected} / {count} 个镜像"),
-                format!("已選 {selected} / {count} 個鏡像"),
-                format!("{selected} of {count} images selected"),
-            );
+            let summary = if bundle.payload {
+                l.among(
+                    format!("已选 {selected} / {count} 个分区"),
+                    format!("已選 {selected} / {count} 個分區"),
+                    format!("{selected} of {count} partitions selected"),
+                )
+            } else {
+                l.among(
+                    format!("已选 {selected} / {count} 个镜像"),
+                    format!("已選 {selected} / {count} 個鏡像"),
+                    format!("{selected} of {count} images selected"),
+                )
+            };
             let y = widgets::section(&mut c, t, f, y, &summary);
             let all = selected == count;
             let none = selected == 0;
@@ -2092,11 +2111,25 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
             let actions: Vec<Action> = (0..count).map(Action::BundleImage).collect();
             out.extend(hits(&images.rows, &actions));
             if none {
-                widgets::footnote(&mut c, t, f, images.bottom, l.among(
-                    "至少选择一个镜像后才能刷入。",
-                    "至少選擇一個鏡像後才能刷入。",
-                    "Select at least one image to continue.",
-                ))
+                widgets::footnote(
+                    &mut c,
+                    t,
+                    f,
+                    images.bottom,
+                    if bundle.payload {
+                        l.among(
+                            "至少选择一个分区后才能刷入。",
+                            "至少選擇一個分區後才能刷入。",
+                            "Select at least one partition to continue.",
+                        )
+                    } else {
+                        l.among(
+                            "至少选择一个镜像后才能刷入。",
+                            "至少選擇一個鏡像後才能刷入。",
+                            "Select at least one image to continue.",
+                        )
+                    },
+                )
             } else {
                 let y = widgets::section(&mut c, t, f, images.bottom, l.pick(texts::slot::TITLE));
                 let titles = BundleSlots::ALL.map(|p| {
@@ -2122,11 +2155,19 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
                     t,
                     f,
                     track.y + track.h,
-                    l.among(
-                        "只写入勾选的镜像；全部选中项先检查通过，再按列表顺序刷入。槽位只影响支持 A/B 的分区，其它分区不会改动。",
-                        "只寫入勾選的鏡像；全部選中項先檢查通過，再按列表順序刷入。槽位只影響支援 A/B 的分區，其它分區不會改動。",
-                        "Only ticked images are written, in list order after every selected image has been checked. Slots apply only to A/B partitions; other partitions stay untouched.",
-                    ),
+                    if bundle.payload {
+                        l.among(
+                            "只写入勾选的分区；按列表顺序从卡刷包逐个提取、校验并写入，大分区可能要等一会儿。槽位只影响支持 A/B 的物理分区，逻辑分区只写当前槽位，其它分区不会改动。",
+                            "只寫入勾選的分區；按列表順序從卡刷包逐個提取、校驗並寫入，大分區可能要等一會兒。槽位只影響支援 A/B 的物理分區，邏輯分區只寫當前槽位，其它分區不會改動。",
+                            "Only ticked partitions are written, in list order. Each is extracted from the package, verified and then flashed, so large partitions take a while. Slots apply only to slotted physical partitions; logical partitions go to the current slot, and other partitions stay untouched.",
+                        )
+                    } else {
+                        l.among(
+                            "只写入勾选的镜像；全部选中项先检查通过，再按列表顺序刷入。槽位只影响支持 A/B 的分区，其它分区不会改动。",
+                            "只寫入勾選的鏡像；全部選中項先檢查通過，再按列表順序刷入。槽位只影響支援 A/B 的分區，其它分區不會改動。",
+                            "Only ticked images are written, in list order after every selected image has been checked. Slots apply only to A/B partitions; other partitions stay untouched.",
+                        )
+                    },
                 )
             }
         }
@@ -2198,6 +2239,14 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
         }
         Install::BundleFlashing { index, count, name, stage } => {
             let (detail, done) = match stage {
+                Some(Stage::Extracting { done, total }) => {
+                    let s = share(*done, *total);
+                    let p = percent(s);
+                    (
+                        l.among(format!("正在从卡刷包提取分区 {p}%"), format!("正在從卡刷包提取分區 {p}%"), format!("Extracting partition from package {p}%")),
+                        Some(s),
+                    )
+                }
                 Some(Stage::Flashing { done, total }) => {
                     let s = share(*done, *total);
                     let detail = match done * 2 < *total {
