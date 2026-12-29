@@ -2114,6 +2114,8 @@ pub struct ModuleBlock {
     pub block: Block,
     /// One rect per row, at the separate button before its module info.
     pub buttons: Vec<Rect>,
+    /// Rects of optional switch rows shown inside the open confirmation.
+    pub options: Vec<Rect>,
     /// The swipe track under the chosen module, while one is chosen.
     pub confirm: Option<Rect>,
 }
@@ -2127,6 +2129,7 @@ pub fn module_list(
     rows: &[Row],
     chosen: Option<usize>,
     prompt: Option<&str>,
+    options: &[Row],
     confirm_label: &str,
     progress: f32,
 ) -> ModuleBlock {
@@ -2138,8 +2141,13 @@ pub fn module_list(
     let prompt_lines: Vec<String> = prompt
         .map(|p| wrap(c, &f.body, p, m.sub_px, w - m.inner * 2.0))
         .unwrap_or_default();
+    let option_lays: Vec<Layout> = options.iter().map(|r| layout(c, t, f, r)).collect();
+    let options_h: f32 = option_lays.iter().map(|l| l.h).sum();
     let panel_h = if chosen.is_some() {
-        m.dp(12.0 + 56.0 + 12.0) + prompt_lines.len() as f32 * m.sub_pitch + m.dp(12.0)
+        m.dp(12.0 + 56.0 + 12.0)
+            + prompt_lines.len() as f32 * m.sub_pitch
+            + m.dp(12.0)
+            + if options_h > 0.0 { options_h + m.dp(8.0) } else { 0.0 }
     } else {
         0.0
     };
@@ -2148,6 +2156,7 @@ pub fn module_list(
     let mut y = top;
     let mut rects = Vec::new();
     let mut buttons = Vec::new();
+    let mut option_rects = Vec::new();
     let mut track_rect = None;
     for (i, (r, l)) in rows.iter().zip(&lays).enumerate() {
         let rect = Rect::new(m.margin, y, w, l.h);
@@ -2165,6 +2174,15 @@ pub fn module_list(
                 c.text_top(&f.body, line, m.margin + m.inner, text_top, m.sub_px, tone.value, None);
                 text_top += m.sub_pitch;
             }
+            if !options.is_empty() {
+                let mut oy = text_top + m.dp(12.0);
+                for (row, lay) in options.iter().zip(&option_lays) {
+                    draw_row(c, t, f, row, lay, oy, &tone);
+                    option_rects.push(Rect::new(m.margin, oy, w, lay.h));
+                    oy += lay.h;
+                }
+                text_top = oy + m.dp(8.0) - m.dp(12.0);
+            }
             let track = confirm(c, t, f, text_top + m.dp(12.0), confirm_label, true, progress);
             track_rect = Some(track);
             y += panel_h;
@@ -2173,6 +2191,7 @@ pub fn module_list(
     ModuleBlock {
         block: Block { bottom: top + h, rows: rects },
         buttons,
+        options: option_rects,
         confirm: track_rect,
     }
 }

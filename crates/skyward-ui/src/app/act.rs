@@ -76,6 +76,8 @@ impl App {
                     Switch::FileTransfer => &mut self.state.file_transfer,
                     Switch::Adb => &mut self.state.adb,
                     Switch::KeepWlan => &mut self.state.keep_wlan,
+                    Switch::WirelessAdb => &mut self.state.wireless_adb,
+                    Switch::LanFiles => &mut self.state.lan_files,
                     Switch::RememberData => &mut self.state.remember_data,
                     Switch::Compress => &mut self.state.compress,
                     Switch::Verify => &mut self.state.verify,
@@ -127,7 +129,7 @@ impl App {
             }
             Action::AskUninstallApp(i) => {
                 let view = self.state.apps.as_ref().expect("the page lists apps").as_ref().expect("the apps were read");
-                let Some(row) = view.apps.get(i).filter(|a| !a.system) else { return vec![] };
+                let Some(row) = view.apps.get(i) else { return vec![] };
                 let package = row.package.clone();
                 self.state.asking_app = if self.state.asking_app.as_deref() == Some(package.as_str()) {
                     None
@@ -136,11 +138,15 @@ impl App {
                 };
                 self.state.confirm = 0.0;
                 self.state.apps_search = false;
+                self.state.apps_keep_apk = false;
+                self.state.apps_keep_data = false;
                 self.refresh();
             }
             Action::AppsSystem => {
                 self.state.apps_system = !self.state.apps_system;
                 self.state.asking_app = None;
+                self.state.apps_keep_apk = false;
+                self.state.apps_keep_data = false;
                 self.state.confirm = 0.0;
                 self.refresh();
             }
@@ -154,7 +160,17 @@ impl App {
             Action::AppsClear => {
                 self.state.apps_query.clear();
                 self.state.asking_app = None;
+                self.state.apps_keep_apk = false;
+                self.state.apps_keep_data = false;
                 self.edits += 1;
+                self.refresh();
+            }
+            Action::AppsKeepApk => {
+                self.state.apps_keep_apk = !self.state.apps_keep_apk;
+                self.refresh();
+            }
+            Action::AppsKeepData => {
+                self.state.apps_keep_data = !self.state.apps_keep_data;
                 self.refresh();
             }
             Action::CheckModuleUpdates => return vec![Effect::CheckModuleUpdates],
@@ -1164,12 +1180,16 @@ impl App {
                 }
             }
             Confirm::UninstallApp => {
-                // Take the package from a fresh view, never from a stale hit:
-                // a package that is system, or no longer listed, is ignored.
+                // Take the package from a fresh view, never from a stale hit.
+                // System packages are handled by the runtime's debloat module.
                 if let Some(package) = self.uninstall_row().map(|a| a.package.clone()) {
+                    let keep_apk = self.state.apps_keep_apk;
+                    let keep_data = self.state.apps_keep_data;
                     self.state.asking_app = None;
+                    self.state.apps_keep_apk = false;
+                    self.state.apps_keep_data = false;
                     self.state.confirm = 0.0;
-                    fx.push(Effect::UninstallApp { package });
+                    fx.push(Effect::UninstallApp { package, keep_apk, keep_data });
                     self.refresh();
                 }
             }

@@ -652,7 +652,7 @@ pub fn modules(cx: &Ctx) -> Frame {
                         })
                         .collect();
                     let prompt = chosen.map(|i| format!("{} {}?", delete, view.root[i].name));
-                    let list = widgets::module_list(&mut c, t, f, y, &rows, chosen, prompt.as_deref(), delete, s.confirm);
+                    let list = widgets::module_list(&mut c, t, f, y, &rows, chosen, prompt.as_deref(), &[], delete, s.confirm);
                     out.extend(list.block.rows.iter().enumerate().map(|(i, &rect)| Hit { rect, action: Action::ModulesRoot(i) }));
                     // Each separate button comes after its row's own hit, so a
                     // touch on it selects this module instead of toggling it.
@@ -683,9 +683,9 @@ pub fn modules(cx: &Ctx) -> Frame {
     Frame::new(t, fit(c, t, bottom), out, l.among("模块管理", "模組管理", "Modules"), top)
 }
 
-/// The applications in the data partition. Third-party packages can be
-/// uninstalled with one confirmation; preinstalled packages are listed only
-/// and are never given a delete action.
+/// All installed applications. User packages are uninstalled at once;
+/// system packages are hidden on the next boot by a root module. Both use
+/// the same hold-to-confirm action.
 pub fn apps(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = long_page(cx);
@@ -705,9 +705,9 @@ pub fn apps(cx: &Ctx) -> Frame {
         f,
         top,
         l.among(
-            "用户空间里装的应用可以在这里卸载，它的安装目录和 /data/data 里的数据会一起去掉。系统应用只列出，不在这里动。",
-            "使用者空間裡安裝的應用程式可以在這裡卸載，它的安裝目錄和 /data/data 裡的資料會一起移除。系統應用只列出，不在這裡更動。",
-            "Apps installed in user space can be uninstalled here; their install directory and data in /data/data are removed with them. System apps are listed only and are not changed here.",
+            "应用可以在这里卸载，它的安装目录和 /data/data 里的数据会一起去掉。系统应用也能删除，重启后生效；之后可在模块管理里停用或删除清理模块恢复。",
+            "應用程式可以在這裡卸載，它的安裝目錄和 /data/data 裡的資料會一起移除。系統應用也能刪除，重啟後生效；之後可在模組管理裡停用或刪除清理模組恢復。",
+            "Apps can be uninstalled here; their install directory and data in /data/data are removed with them. System apps can be deleted too, taking effect after a reboot. Disable or delete the cleanup module in Modules to restore them.",
         ),
     );
     let margin = t.m.margin;
@@ -785,9 +785,8 @@ pub fn apps(cx: &Ctx) -> Frame {
                 .bottom
             } else {
                 let uninstall = l.among("卸载", "卸載", "Uninstall");
-                let system = l.among("系统应用", "系統應用", "System app");
                 let chosen = s.asking_app.as_deref().and_then(|pkg| {
-                    shown.iter().position(|(_, a)| a.package == pkg && !a.system)
+                    shown.iter().position(|(_, a)| a.package == pkg)
                 });
                 let counts: Vec<String> = shown
                     .iter()
@@ -799,22 +798,36 @@ pub fn apps(cx: &Ctx) -> Frame {
                     .map(|((_, a), sub)| {
                         Row::new(a.label.as_str())
                             .subtitle(sub.as_str())
-                            .trail(if a.system { Trail::Text(system) } else { Trail::Action(uninstall) })
+                            .trail(Trail::Action(uninstall))
                     })
                     .collect();
                 let prompt = chosen.map(|pos| {
                     let app = shown[pos].1;
-                    match l {
-                        Lang::Hans => format!("卸载 {}？它的安装目录和 /data/data 里的数据会一起删除。", app.label),
-                        Lang::Hant => format!("卸載 {}？它的安裝目錄和 /data/data 裡的資料會一起移除。", app.label),
-                        _ => format!("Uninstall {}? Its install directory and data in /data/data will be removed.", app.label),
+                    match (l, app.system) {
+                        (Lang::Hans, false) => format!("卸载 {}？未开启的保留项会随应用一起删除。", app.label),
+                        (Lang::Hant, false) => format!("卸載 {}？未開啟的保留項目會隨應用程式一起刪除。", app.label),
+                        (_, false) => format!("Uninstall {}? Anything not kept below is removed with the app.", app.label),
+                        (Lang::Hans, true) => format!("删除系统应用 {}？重启后生效；未开启的保留项会删除，可在模块管理里恢复。", app.label),
+                        (Lang::Hant, true) => format!("刪除系統應用 {}？重啟後生效；未開啟的保留項目會刪除，可在模組管理裡恢復。", app.label),
+                        (_, true) => format!("Delete system app {}? Takes effect after reboot. Anything not kept below is removed; restore it in Modules.", app.label),
                     }
                 });
-                let list = widgets::module_list(&mut c, t, f, y, &rows, chosen, prompt.as_deref(), uninstall, s.confirm);
+                let option_rows = [
+                    Row::new(l.among("保留安装包", "保留安裝包", "Keep installation package"))
+                        .subtitle(l.among("另存 APK 到内部存储 Skyward/apks", "另存 APK 到內部儲存空間 Skyward/apks", "Save APKs to internal storage Skyward/apks"))
+                        .trail(Trail::Switch(s.apps_keep_apk)),
+                    Row::new(l.among("保留数据", "保留資料", "Back up app data"))
+                        .subtitle(l.among("另存数据到内部存储 Skyward/app-data", "另存資料到內部儲存空間 Skyward/app-data", "Archive data to internal storage Skyward/app-data"))
+                        .trail(Trail::Switch(s.apps_keep_data)),
+                ];
+                let list = widgets::module_list(&mut c, t, f, y, &rows, chosen, prompt.as_deref(), &option_rows, uninstall, s.confirm);
                 out.extend(list.block.rows.iter().enumerate().filter_map(|(pos, &rect)| {
-                    let (original, a) = shown[pos];
-                    (!a.system).then_some(Hit { rect, action: Action::AskUninstallApp(original) })
+                    let (original, _) = shown[pos];
+                    Some(Hit { rect, action: Action::AskUninstallApp(original) })
                 }));
+                for (rect, action) in list.options.iter().zip([Action::AppsKeepApk, Action::AppsKeepData]) {
+                    out.push(Hit { rect: *rect, action });
+                }
                 if let Some(track) = list.confirm {
                     out.push(Hit { rect: track, action: Action::Confirm(Confirm::UninstallApp) });
                 }

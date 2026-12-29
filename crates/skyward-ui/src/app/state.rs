@@ -151,6 +151,10 @@ pub struct State {
     pub apps_query: Line,
     /// Whether that box has the keyboard.
     pub apps_search: bool,
+    /// Save the active APKs to shared storage before uninstalling.
+    pub apps_keep_apk: bool,
+    /// Leave the package's data directories in place when uninstalling.
+    pub apps_keep_data: bool,
     pub mount_failure: Option<MountFailure>,
     /// Which of [`BACKUP_PARTS`] a backup takes.
     pub backup: [bool; 5],
@@ -287,6 +291,10 @@ pub struct State {
     /// Whether the passwords of the networks joined are kept between
     /// starts; off, they live only while this start does.
     pub keep_wlan: bool,
+    /// Offer a wireless ADB endpoint over the joined WLAN.
+    pub wireless_adb: bool,
+    /// Serve internal storage over HTTP on the joined WLAN.
+    pub lan_files: bool,
     /// The networks joined before, kept between starts with what each was
     /// joined with, the one joined last first.
     pub saved: SavedNetworks,
@@ -387,6 +395,8 @@ impl Default for State {
         apps_system: false,
         apps_query: Line::default(),
         apps_search: false,
+        apps_keep_apk: false,
+        apps_keep_data: false,
             mount_failure: None,
             backup: [true, true, false, false, true],
             backup_to: Place::Storage,
@@ -443,6 +453,8 @@ impl Default for State {
             wlan: None,
             wlan_on: false,
             keep_wlan: true,
+            wireless_adb: false,
+            lan_files: false,
             saved: SavedNetworks::default(),
             left: Vec::new(),
             asked_join: None,

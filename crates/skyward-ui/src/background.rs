@@ -27,10 +27,10 @@ impl Background {
         if self.width != out.w || self.height != out.h || out.data.len() != self.rgba.len() {
             return;
         }
-        // Dark: quieten the picture behind a dark veil and keep cards mostly
-        // opaque. Light: lift it towards white, as a pale frosted sheet.
-        let (veil, through) = if dark { (178i32, 46i32) } else { (166i32, 30i32) };
-        let keep = 255 - veil;
+        // Leave the exposed wallpaper at its original brightness in both
+        // themes (no dark veil or tint). Only the cards are frosted, so they
+        // still carry legible light text in dark mode and dark text in light.
+        let through = if dark { 66i32 } else { 122i32 };
         let card_keep = 255 - through;
         for (px, src) in out.data.chunks_exact_mut(4).zip(self.rgba.chunks_exact(4)) {
             if px[3] != 255 {
@@ -41,17 +41,13 @@ impl Background {
             if !plain && !on_card {
                 continue;
             }
-            let mut shown = [0i32; 3];
             for ch in 0..3 {
-                let tint = if ch == 0 { bg.r } else if ch == 1 { bg.g } else { bg.b } as i32;
-                let base = (src[ch] as i32 * keep + tint * veil + 127) / 255;
                 if plain {
-                    shown[ch] = base;
+                    px[ch] = src[ch];
                 } else {
                     let c = if ch == 0 { card.r } else if ch == 1 { card.g } else { card.b } as i32;
-                    shown[ch] = (c * card_keep + base * through + 127) / 255;
+                    px[ch] = ((c * card_keep + src[ch] as i32 * through + 127) / 255).clamp(0, 255) as u8;
                 }
-                px[ch] = shown[ch].clamp(0, 255) as u8;
             }
         }
     }

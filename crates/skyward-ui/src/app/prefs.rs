@@ -34,6 +34,10 @@ pub enum Switch {
     /// Keep the passwords of the networks joined between starts; off,
     /// they are cleared as the recovery ends.
     KeepWlan,
+    /// Offer a wireless ADB endpoint on the joined WLAN.
+    WirelessAdb,
+    /// Serve internal storage over HTTP on the joined WLAN.
+    LanFiles,
     /// Keep the key the screen lock lets in, for the next start to open
     /// the same user's files without the screen lock; off, what was kept
     /// is taken away.

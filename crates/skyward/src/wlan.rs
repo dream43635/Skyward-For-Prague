@@ -631,7 +631,7 @@ impl Station {
     /// The IPv6-only test got an address (or none) from the router without
     /// any IPv4 lease: the link is up once an IPv6 address is there, with
     /// only the IPv6 DNS servers the advertisement gave.
-    fn addressed_v6(&mut self, v6: ipv6::Ipv6) {
+    fn addressed_v6(&mut self, mut v6: ipv6::Ipv6) {
         let mac = match &self.running {
             Some(r) => r.mac,
             None => return,
@@ -644,6 +644,12 @@ impl Station {
                 j.stage = Stage::NoAddress("no IPv6 address".into());
             }
             return;
+        }
+        // A DNS64 server written into the flag file (for example a public
+        // NAT64/DNS64 resolver) replaces the DNS the router advertised for
+        // this test path.
+        if let Some(dns) = ipv6_only_dns() {
+            v6.dns = vec![dns];
         }
         let _ = skyward_sys::kmsg(&format!(
             "IPv6-only (test): {} has IPv6 {:?}{} with DNS {:?} (no DHCPv4)",
@@ -850,6 +856,12 @@ impl Station {
 /// IPv6-only path; remove the file and reboot to go back to dual stack.
 fn ipv6_only() -> bool {
     Path::new("/metadata/skyward/ipv6-only").exists()
+}
+
+/// A DNS64 resolver written into the IPv6-only flag file, when one is.
+fn ipv6_only_dns() -> Option<std::net::Ipv6Addr> {
+    let text = fs::read_to_string("/metadata/skyward/ipv6-only").ok()?;
+    text.split_whitespace().find_map(|w| w.parse().ok())
 }
 
 /// Run a device's WLAN power script (`on` or `off`), which on platforms

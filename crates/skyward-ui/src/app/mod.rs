@@ -327,6 +327,10 @@ pub enum Action {
     AppsSearch,
     /// Empty the application list's search box.
     AppsClear,
+    /// Toggle keeping a copy of the installation package on uninstall.
+    AppsKeepApk,
+    /// Toggle retaining the application's data on uninstall.
+    AppsKeepData,
     /// Use the image file the file page shows as the pages' backdrop.
     SetBackground,
     /// Go back to the theme's plain colours.
@@ -635,9 +639,9 @@ pub enum Effect {
     DeleteModule { name: String },
     /// Read the packages installed in the data partition.
     ReadApps,
-    /// Delete a third-party application's installation directories and its
-    /// data directories.
-    UninstallApp { package: String },
+    /// Remove an application, optionally backing up its APKs or retaining
+    /// its data directories.
+    UninstallApp { package: String, keep_apk: bool, keep_data: bool },
     /// Decode, crop and store this image as the pages' backdrop, telling how
     /// it went with [`App::background_done`].
     SetBackground(String),

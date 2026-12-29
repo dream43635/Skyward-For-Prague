@@ -201,6 +201,114 @@ fn directory_size(root: &Path) -> u64 {
     total
 }
 
+/// The KernelSU module that remembers system applications removed here. Its
+/// bind mounts run before Android scans packages, so the package really is
+/// gone for that boot. Keeping the removal in an ordinary root module also
+/// means the module page can disable or delete it to restore every app.
+const DEBLOAT_MODULE: &str = "skyward_debloat";
+const DEBLOAT_DIR: &str = "/data/adb/modules/skyward_debloat";
+
+/// Runs from KernelSU's post-fs-data stage. Each line in hidden.tsv names a
+/// package, its stock install directory and an empty directory in this module.
+/// Bind an empty directory over the install directory: the read-only erofs
+/// partitions are never written to, and PackageManager never sees the APK.
+const DEBLOAT_SCRIPT: &str = r##"#!/system/bin/sh
+MODDIR=${0%/*}
+LOG=/data/local/tmp/skyward_debloat.log
+: > "$LOG"
+while IFS='	' read -r pkg target slot; do
+    [ -n "$target" ] || continue
+    case "$target" in /*) ;; *) echo "bad target: $slot" >> "$LOG"; continue ;; esac
+    case "$slot" in ''|.|..|*/*) echo "bad slot: $target" >> "$LOG"; continue ;; esac
+    # Recovery sees the stock partitions below /mnt; Android mounts the same
+    # directories at their normal paths (some Xiaomi overlays are merged in
+    # by init). Bind over the path PackageManager actually scans on Android.
+    recorded="$target"
+    case "$target" in
+        /mnt/system/system/*) target="/system/${target#/mnt/system/system/}" ;;
+        /mnt/mi_ext/system/*) target="/system/${target#/mnt/mi_ext/system/}" ;;
+        /mnt/mi_product/product/pangu/system/*) target="/system/${target#/mnt/mi_product/product/pangu/system/}" ;;
+        /product/pangu/system/*) target="/system/${target#/product/pangu/system/}" ;;
+        /mnt/mi_ext/product/*) target="/product/${target#/mnt/mi_ext/product/}" ;;
+        /mnt/mi_product/product/*) target="/product/${target#/mnt/mi_product/product/}" ;;
+        /mnt/system_ext/*) target="/system_ext/${target#/mnt/system_ext/}" ;;
+        /mnt/mi_ext/system_ext/*) target="/system_ext/${target#/mnt/mi_ext/system_ext/}" ;;
+    esac
+    src="$MODDIR/place/$slot"
+    if [ ! -d "$target" ]; then echo "missing $target (recorded $recorded)" >> "$LOG"; continue; fi
+    if [ ! -d "$src" ]; then echo "missing $src" >> "$LOG"; continue; fi
+    chown 0:0 "$src" 2>/dev/null || true
+    chmod 0755 "$src" 2>/dev/null || true
+    chcon --reference "$target" "$src" 2>/dev/null || chcon u:object_r:system_file:s0 "$src" 2>/dev/null || true
+    if mount --bind "$src" "$target"; then
+        echo "hidden $pkg: $target" >> "$LOG"
+    else
+        echo "failed $pkg: $target" >> "$LOG"
+    fi
+done < "$MODDIR/hidden.tsv"
+"##;
+
+fn debloat_disabled() -> bool {
+    let root = Path::new(DEBLOAT_DIR);
+    root.join("disable").exists() || root.join("remove").exists()
+}
+
+/// Records in the debloat module, regardless of whether it is currently
+/// enabled. Fields are package, target directory and placeholder directory.
+fn read_debloat_records() -> Vec<(String, String, String)> {
+    let Ok(text) = fs::read_to_string(Path::new(DEBLOAT_DIR).join("hidden.tsv")) else { return Vec::new() };
+    let mut records = Vec::new();
+    for line in text.lines() {
+        let mut fields = line.split('\t');
+        let (Some(package), Some(target), Some(slot), None) = (fields.next(), fields.next(), fields.next(), fields.next()) else { continue };
+        if valid_package_name(package)
+            && target.starts_with('/')
+            && !target.chars().any(|c| c.is_control() || c == '\\' || c == '\'' || c == '"' || c == '`' || c == '$')
+            && valid_package_name(slot)
+        {
+            records.push((package.to_string(), target.to_string(), slot.to_string()));
+        }
+    }
+    records
+}
+
+/// Remove a package from Android's next boot by installing it into the
+/// debloat module. This only changes files below /data/adb/modules.
+fn add_to_debloat(package: &str, target: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let target = target.to_str().ok_or_else(|| format!("{package}: install path is not UTF-8"))?;
+    let root = Path::new(DEBLOAT_DIR);
+    fs::create_dir_all(root.join("place")).map_err(|e| format!("create {}: {e}", root.display()))?;
+    for marker in ["disable", "remove"] {
+        let _ = fs::remove_file(root.join(marker));
+    }
+    let mut records = read_debloat_records();
+    records.retain(|(name, _, _)| name != package);
+    // A package name is a single safe path component after validation, so it
+    // is also a convenient unique placeholder directory name.
+    let slot = package.to_string();
+    let placeholder = root.join("place").join(&slot);
+    fs::create_dir_all(&placeholder).map_err(|e| format!("create {}: {e}", placeholder.display()))?;
+    records.push((slot.clone(), target.to_string(), slot));
+    records.sort();
+    let mut hidden = String::new();
+    for (name, path, slot) in &records {
+        hidden.push_str(&format!("{name}\t{path}\t{slot}\n"));
+    }
+    fs::write(root.join("hidden.tsv"), hidden).map_err(|e| format!("write hidden.tsv: {e}"))?;
+    fs::write(
+        root.join("module.prop"),
+        "id=skyward_debloat\nname=Skyward 系统应用清理\nversion=1\nversionCode=1\nauthor=Skyward\ndescription=隐藏通过 Skyward 应用管理删除的系统应用。停用或删除本模块并重启即可恢复。\n",
+    )
+    .map_err(|e| format!("write module.prop: {e}"))?;
+    let script = root.join("post-fs-data.sh");
+    fs::write(&script, DEBLOAT_SCRIPT).map_err(|e| format!("write post-fs-data.sh: {e}"))?;
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).map_err(|e| format!("chmod post-fs-data.sh: {e}"))?;
+    let _ = skyward_sys::kmsg(&format!("apps: {package} queued for removal from {target} via root module {DEBLOAT_MODULE}"));
+    Ok(())
+}
+
 /// Read the applications page's rows. packages.list is the authority for
 /// which packages are installed; /data/app and the mounted stock partitions
 /// supply each package's current APK, its readable name and its size.
@@ -211,6 +319,11 @@ fn read_apps() -> Result<skyward_ui::app::AppsView, String> {
         folders.entry(package).or_default().push(path);
     }
     let stock = stock_app_index();
+    let hidden: BTreeSet<String> = if debloat_disabled() {
+        BTreeSet::new()
+    } else {
+        read_debloat_records().into_iter().map(|(package, _, _)| package).collect()
+    };
     let mut rows = Vec::new();
     for line in text.lines() {
         let fields: Vec<&str> = line.split_whitespace().collect();
@@ -233,6 +346,12 @@ fn read_apps() -> Result<skyward_ui::app::AppsView, String> {
         // updated copy in /data/app, its installer and signature say whether
         // it is still a preinstalled application.
         let system = dirs.is_none() || shipped_package(package, fields[4], fields.last().copied().unwrap_or(""));
+        // A pending system removal disappears from this list immediately.
+        // If it was later reinstalled as a user app, keep showing it: the
+        // hidden stock directory does not affect its /data/app copy.
+        if system && hidden.contains(package) {
+            continue;
+        }
         let label = dirs
             .and_then(|dirs| dirs.iter().find_map(|dir| apk_in_dir(dir)))
             .or_else(|| stock_apk.cloned())
@@ -249,27 +368,160 @@ fn read_apps() -> Result<skyward_ui::app::AppsView, String> {
     Ok(skyward_ui::app::AppsView { apps: rows })
 }
 
-/// Remove a package's user-space installation, its /data/data directory
-/// and its credential-encrypted storage for every user. A symlink is
-/// unlinked, never followed. Errors are collected so every path is tried.
-fn uninstall_app(package: &str, view: &skyward_ui::app::AppsView) -> Result<(), String> {
+/// Copy every top-level APK of the active installation (base plus splits)
+/// into a fresh dated folder below /sdcard/Skyward/apks/<package>. The
+/// destination is outside Skyward/backups, whose folders are restore images.
+fn save_apk_backup(package: &str, app_dirs: &[PathBuf], stock: Option<&Path>, stamp: &str) -> Result<PathBuf, String> {
+    let mut apks: std::collections::BTreeMap<String, PathBuf> = std::collections::BTreeMap::new();
+    let roots: Vec<&Path> = if app_dirs.is_empty() {
+        stock.into_iter().collect()
+    } else {
+        app_dirs.iter().map(PathBuf::as_path).collect()
+    };
+    for root in roots {
+        let Ok(entries) = fs::read_dir(root) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_apk = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("apk"));
+            if is_apk && path.is_file() {
+                apks.entry(entry.file_name().to_string_lossy().into_owned()).or_insert(path);
+            }
+        }
+    }
+    if apks.is_empty() {
+        return Err(format!("{package}: no APK files were found to keep"));
+    }
+    let root = Path::new(skyward_crypto::data::SDCARD).join("Skyward/apks").join(package);
+    skyward_files::make_folders(&root, skyward_files::Ownership::Shared)
+        .map_err(|e| format!("make {}: {e:#}", root.display()))?;
+    let mut name = stamp.to_string();
+    let mut dest = root.join(&name);
+    let mut ordinal = 2;
+    while dest.exists() {
+        name = format!("{stamp}-{ordinal}");
+        dest = root.join(&name);
+        ordinal += 1;
+    }
+    skyward_files::make_folder(&root, &name, skyward_files::Ownership::Shared)
+        .map_err(|e| format!("make {}: {e:#}", dest.display()))?;
+    let sources: Vec<PathBuf> = apks.into_values().collect();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    if let Err(e) = skyward_files::copy(&sources, &dest, skyward_files::Clash::Replace, skyward_files::Ownership::Shared, &cancel, &mut |_| {}) {
+        let _ = fs::remove_dir_all(&dest);
+        return Err(format!("save APKs to {}: {e:#}", dest.display()));
+    }
+    let _ = skyward_sys::kmsg(&format!("apps: kept {} APK files for {package} in {}", sources.len(), dest.display()));
+    Ok(dest)
+}
+
+struct UninstallOutcome {
+    system: bool,
+    apk_backup: Option<PathBuf>,
+    data_backup: Option<PathBuf>,
+}
+
+/// Archive an app's private data below /sdcard/Skyward/app-data/<package>.
+/// Android's package manager deletes the credential-encrypted directory of a
+/// package that disappears while it is stopped, so merely leaving those files
+/// in /data is not enough to keep them. Archive both CE and DE before removal;
+/// a failed archive aborts the uninstall before anything is deleted.
+fn save_data_backup(package: &str, stamp: &str) -> Result<Option<PathBuf>, String> {
+    let mut sources: Vec<(String, PathBuf)> = Vec::new();
+    let ce = Path::new("/data/data").join(package);
+    if ce.is_dir() {
+        sources.push(("data".to_string(), ce));
+    } else if let Ok(entries) = fs::read_dir("/data/user") {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = entry.path().join(package);
+            if name.chars().all(|c| c.is_ascii_digit()) && path.is_dir() {
+                sources.push((format!("user_{name}"), path));
+            }
+        }
+    }
+    if let Ok(entries) = fs::read_dir("/data/user_de") {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = entry.path().join(package);
+            if name.chars().all(|c| c.is_ascii_digit()) && path.is_dir() {
+                sources.push((format!("user_de_{name}"), path));
+            }
+        }
+    }
+    if sources.is_empty() {
+        return Ok(None);
+    }
+    let root = Path::new(skyward_crypto::data::SDCARD).join("Skyward/app-data").join(package);
+    skyward_files::make_folders(&root, skyward_files::Ownership::Shared)
+        .map_err(|e| format!("make {}: {e:#}", root.display()))?;
+    let mut name = stamp.to_string();
+    let mut dest = root.join(&name);
+    let mut ordinal = 2;
+    while dest.exists() {
+        name = format!("{stamp}-{ordinal}");
+        dest = root.join(&name);
+        ordinal += 1;
+    }
+    skyward_files::make_folder(&root, &name, skyward_files::Ownership::Shared)
+        .map_err(|e| format!("make {}: {e:#}", dest.display()))?;
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    for (label, source) in &sources {
+        let area = skyward_files::make_folder(&dest, label, skyward_files::Ownership::Shared)
+            .map_err(|e| format!("make {}/{}: {e:#}", dest.display(), label))?;
+        if let Err(e) = skyward_files::copy(&[source.clone()], &area, skyward_files::Clash::Replace, skyward_files::Ownership::Shared, &cancel, &mut |_| {}) {
+            let _ = fs::remove_dir_all(&dest);
+            return Err(format!("save data from {} to {}: {e:#}", source.display(), area.display()));
+        }
+    }
+    let _ = skyward_sys::kmsg(&format!("apps: archived {} data directories for {package} in {}", sources.len(), dest.display()));
+    Ok(Some(dest))
+}
+
+/// Remove a package's user-space installation and its /data/data directory
+/// and credential-encrypted storage for every user. With `keep_apk`, active
+/// APKs (including splits) are archived first. With `keep_data`, private data
+/// is archived to shared storage first, because Android purges orphan data.
+/// A failed archive aborts before anything is removed. A symlink is unlinked,
+/// never followed. Errors are collected so every path is tried. A system
+/// package additionally gets its stock directory hidden on the next Android
+/// boot by the debloat root module.
+fn uninstall_app(package: &str, view: &skyward_ui::app::AppsView, keep_apk: bool, keep_data: bool, stamp: &str) -> Result<UninstallOutcome, String> {
     if !valid_package_name(package) {
         return Err(format!("not a package name: {package}"));
     }
     let Some(row) = view.apps.iter().find(|a| a.package == package) else {
         return Err(format!("{package} is not in the installed app list"));
     };
-    if row.system {
-        return Err(format!("{package} is a system app and is read-only here"));
-    }
-    let mut targets: Vec<PathBuf> = app_directories()
+    let stock_target = if row.system {
+        let Some(apk) = stock_app_index().get(package) else {
+            return Err(format!("{package}: no stock application directory was found to remove"));
+        };
+        let Some(dir) = apk.parent() else {
+            return Err(format!("{package}: stock APK has no installation directory"));
+        };
+        Some(dir.to_path_buf())
+    } else {
+        None
+    };
+    let app_dirs: Vec<PathBuf> = app_directories()
         .into_iter()
         .filter(|(name, _)| name == package)
         .map(|(_, path)| path)
         .collect();
-    if targets.is_empty() {
+    if app_dirs.is_empty() && !row.system {
         return Err(format!("{package} has no installation directory"));
     }
+    let apk_backup = if keep_apk {
+        Some(save_apk_backup(package, &app_dirs, stock_target.as_deref(), stamp)?)
+    } else {
+        None
+    };
+    let data_backup = if keep_data {
+        save_data_backup(package, stamp)?
+    } else {
+        None
+    };
+    let mut targets = app_dirs;
     targets.push(Path::new("/data/data").join(package));
     for encrypted in ["/data/user", "/data/user_de"] {
         let Ok(entries) = fs::read_dir(encrypted) else { continue };
@@ -293,6 +545,12 @@ fn uninstall_app(package: &str, view: &skyward_ui::app::AppsView) -> Result<(), 
     }
     let mut failures = Vec::new();
     let mut removed = 0usize;
+    let hidden = if let Some(target) = &stock_target {
+        add_to_debloat(package, target)?;
+        true
+    } else {
+        false
+    };
     for target in targets {
         let meta = match fs::symlink_metadata(&target) {
             Ok(m) => m,
@@ -321,7 +579,7 @@ fn uninstall_app(package: &str, view: &skyward_ui::app::AppsView) -> Result<(), 
         }
     }
     if failures.is_empty() {
-        Ok(())
+        Ok(UninstallOutcome { system: hidden, apk_backup, data_backup })
     } else {
         Err(format!("{package}: removed {removed}, failed: {}", failures.join("; ")))
     }
@@ -3885,15 +4143,39 @@ impl Pages<'_> {
                 self.app.set_apps(read_apps());
                 self.start_app_labels();
             }
-            Effect::UninstallApp { package } => {
+            Effect::UninstallApp { package, keep_apk, keep_data } => {
                 let outcome = match read_apps() {
-                    Ok(view) => uninstall_app(&package, &view),
+                    Ok(view) => match unix_now() {
+                        Ok(now) => {
+                            let stamp = skyward_ui::fmt::stamp(now, self.app.state.zone());
+                            uninstall_app(&package, &view, keep_apk, keep_data, &stamp)
+                        }
+                        Err(e) => Err(format!("{e:#}")),
+                    },
                     Err(why) => Err(why),
                 };
                 match outcome {
-                    Ok(()) => {
-                        let _ = skyward_sys::kmsg(&format!("app {package} was uninstalled, with its data"));
-                        self.app.report(&format!("已卸载 {package}"), monotonic_ms());
+                    Ok(done) => {
+                        let backup = done.apk_backup.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+                        let data_backup = done.data_backup.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+                        let _ = skyward_sys::kmsg(&format!(
+                            "app {package} was uninstalled: system={}, apk_backup={backup}, data_backup={data_backup}",
+                            done.system
+                        ));
+                        let mut note = if done.system {
+                            format!("已删除系统应用 {package}，重启后生效")
+                        } else {
+                            format!("已卸载 {package}")
+                        };
+                        if done.apk_backup.is_some() {
+                            note.push_str("；安装包已存到 Skyward/apks");
+                        }
+                        if done.data_backup.is_some() {
+                            note.push_str("；数据已存到 Skyward/app-data");
+                        } else if keep_data {
+                            note.push_str("；没有可保留的数据");
+                        }
+                        self.app.report(&note, monotonic_ms());
                     }
                     Err(why) => {
                         let _ = skyward_sys::kmsg(&format!("app {package} was not uninstalled: {why}"));

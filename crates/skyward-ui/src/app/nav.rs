@@ -369,6 +369,8 @@ impl App {
             Screen::Modules => vec![Effect::ReadModules],
             Screen::Apps => {
                 self.state.apps_query.clear();
+                self.state.apps_keep_apk = false;
+                self.state.apps_keep_data = false;
                 self.state.apps_search = false;
                 self.state.layer = Layer::Letters;
                 vec![Effect::ReadApps]

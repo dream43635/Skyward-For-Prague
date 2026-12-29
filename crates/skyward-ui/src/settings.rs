@@ -79,6 +79,12 @@ pub struct Settings {
     /// they live only while a start does.
     #[serde(default = "default_true")]
     pub keep_wlan: bool,
+    /// Wireless ADB is offered while the recovery is connected to a WLAN.
+    #[serde(default)]
+    pub wireless_adb: bool,
+    /// Internal storage is served over HTTP on the joined WLAN.
+    #[serde(default)]
+    pub lan_files: bool,
     /// The key the screen lock lets in is kept for the next start to let
     /// the same user in without the screen lock; off, nothing is kept.
     #[serde(default)]
@@ -174,6 +180,8 @@ impl Settings {
             adb: state.adb,
             wlan: state.wlan_on,
             keep_wlan: state.keep_wlan,
+            wireless_adb: state.wireless_adb,
+            lan_files: state.lan_files,
             remember_data: state.remember_data,
             proxy: state.proxy.clone(),
             install: Install { check_signature: state.check_signature, keep_recovery: state.keep_recovery },
@@ -243,6 +251,8 @@ impl Settings {
         state.adb = self.adb;
         state.wlan_on = self.wlan;
         state.keep_wlan = self.keep_wlan;
+        state.wireless_adb = self.wireless_adb;
+        state.lan_files = self.lan_files;
         state.remember_data = self.remember_data;
         state.proxy = self.proxy.clone();
         state.check_signature = self.install.check_signature;

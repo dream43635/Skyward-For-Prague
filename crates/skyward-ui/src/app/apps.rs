@@ -1,6 +1,7 @@
-//! The apps page: third-party packages installed in the data partition,
-//! the system packages that have an updated copy there, and uninstalling
-//! a third-party package together with its data.
+//! The apps page: third-party packages installed in the data partition
+//! and preinstalled packages. Both can be removed together with their
+//! data; removing a system package is carried out on the next reboot by
+//! the debloat root module.
 
 use super::*;
 
@@ -12,7 +13,7 @@ pub struct AppRow {
     pub label: String,
     /// The bytes its installation directory takes.
     pub size: u64,
-    /// Preinstalled packages are shown only and cannot be removed here.
+    /// Preinstalled packages need the debloat root module to be removed.
     pub system: bool,
 }
 
@@ -30,6 +31,8 @@ impl App {
             if let Some(asking) = &self.state.asking_app {
                 if !found.apps.iter().any(|a| &a.package == asking) {
                     self.state.asking_app = None;
+                    self.state.apps_keep_apk = false;
+                    self.state.apps_keep_data = false;
                     self.state.confirm = 0.0;
                 }
             }
@@ -45,7 +48,7 @@ impl App {
     pub fn uninstall_row(&self) -> Option<&AppRow> {
         let view = self.state.apps.as_ref()?.as_ref().ok()?;
         let package = self.state.asking_app.as_deref()?;
-        view.apps.iter().find(|a| a.package == package && !a.system)
+        view.apps.iter().find(|a| a.package == package)
     }
 
     /// Readable names have arrived from the background reader. With `done`
