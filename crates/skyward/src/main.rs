@@ -20,6 +20,8 @@ mod decrypt;
 #[cfg(target_os = "android")]
 mod filework;
 #[cfg(target_os = "android")]
+mod guard;
+#[cfg(target_os = "android")]
 mod haptics;
 #[cfg(target_os = "android")]
 mod input;
@@ -1048,6 +1050,12 @@ fn identify(path: &Path) -> Result<()> {
             }
         }
         Package::Script => println!("a zip that installs itself with a script"),
+        Package::Bundle(bundle) => {
+            println!("a bundle of {} partition images", bundle.images.len());
+            for image in &bundle.images {
+                println!("  {:<32} {} bytes  ({})", image.name, image.size, image.entry);
+            }
+        }
         Package::System(c) => {
             println!("the system {} {} ({}), to install beside the installed one", c.manifest.name, c.manifest.version, c.manifest.id);
             println!("a boot image of {} bytes, a root image of {} bytes ({}), starting {}", c.boot, c.root, c.manifest.filesystem, c.manifest.init);

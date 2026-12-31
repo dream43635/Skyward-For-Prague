@@ -63,7 +63,7 @@ impl Worker {
                 Task::Move { from, into, clash, ownership } => {
                     skyward_files::move_into(&from, &into, clash, ownership, &stop, &mut progress)
                 }
-                Task::Delete { paths } => skyward_files::delete(&paths, &stop, &mut progress),
+                Task::Delete { paths } => delete_or_hide(&paths, &stop, &mut progress),
                 Task::Relabel { rules } => relabel::run(&rules, &stop, &mut |r| report(Event::Relabeling(r))),
             };
             // Work that stops or fails shows how far it came in the end.
@@ -93,4 +93,42 @@ impl Worker {
     pub fn stop(&self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
+}
+
+/// Stock system folders are read-only EROFS images. They cannot be written
+/// here, so hide the entry with the small root module instead; entries on
+/// writable filesystems still go through the ordinary recursive delete.
+fn delete_or_hide(paths: &[PathBuf], stop: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    let mut writable = Vec::new();
+    let mut hidden = 0u64;
+    let total_given = paths.len() as u64;
+    for path in paths {
+        if crate::guard::readonly(path) {
+            if stop.load(Ordering::Relaxed) {
+                return Err(Cancelled.into());
+            }
+            // Emit one step per protected entry; a writable remainder, if
+            // any, reports its own measured totals below.
+            progress(Progress { finished: hidden, total_entries: total_given, ..Progress::default() });
+            crate::guard::hide(path)?;
+            hidden += 1;
+            progress(Progress { finished: hidden, total_entries: total_given, ..Progress::default() });
+        } else {
+            writable.push(path.clone());
+        }
+    }
+    if writable.is_empty() {
+        return Ok(());
+    }
+    if hidden == 0 {
+        return skyward_files::delete(&writable, stop, progress);
+    }
+    let mut add_hidden = |p: Progress| {
+        progress(Progress {
+            finished: p.finished + hidden,
+            total_entries: p.total_entries + hidden,
+            ..p
+        });
+    };
+    skyward_files::delete(&writable, stop, &mut add_hidden)
 }
