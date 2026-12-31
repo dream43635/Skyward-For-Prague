@@ -158,12 +158,15 @@ pub struct BundleChoice {
     /// These images come from a ZhuiMeng pack: ordinary zip images plus
     /// the logical partitions inside its compressed super.
     pub zhuimeng: bool,
+    /// The ZhuiMeng partition table could not be read, so its compressed
+    /// super is offered as one whole-super image instead of logical entries.
+    pub zhuimeng_whole: bool,
 }
 
 impl BundleChoice {
     pub fn new(images: Vec<BundleImage>) -> BundleChoice {
         let chosen = vec![true; images.len()];
-        BundleChoice { images, chosen, slots: BundleSlots::Current, payload: false, zhuimeng: false }
+        BundleChoice { images, chosen, slots: BundleSlots::Current, payload: false, zhuimeng: false, zhuimeng_whole: false }
     }
 
     pub fn from_payload(images: Vec<BundleImage>) -> BundleChoice {
@@ -173,10 +176,15 @@ impl BundleChoice {
     }
 
     pub fn from_zhuimeng(report: ZhuimengReport) -> BundleChoice {
+        let zhuimeng_whole = report.whole_super.is_some();
         let mut images = report.images;
         images.extend(report.logical);
+        if zhuimeng_whole {
+            images.extend(report.whole_super);
+        }
         let mut choice = BundleChoice::new(images);
         choice.zhuimeng = true;
+        choice.zhuimeng_whole = zhuimeng_whole;
         choice
     }
 

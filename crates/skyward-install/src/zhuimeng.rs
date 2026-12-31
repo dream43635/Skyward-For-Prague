@@ -9,6 +9,7 @@ use crate::{BundleImage, ZhuimengReport};
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Seek};
+use skyward_sys::kmsg;
 use zip::ZipArchive;
 
 const SUPER_NAME: &str = "super.zst.img";
@@ -226,19 +227,29 @@ pub fn inspect<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<Option<Zhuimen
         let entry = zip.by_index_raw(index).context("read the zip directory")?;
         let path = entry.name().replace('\\', "/");
         if !entry.is_dir() && path.rsplit('/').next() == Some(SUPER_NAME) {
-            super_entry = Some((index, entry.size()));
+            super_entry = Some((index, entry.size(), path));
             break;
         }
     }
-    let Some((super_index, super_archive_size)) = super_entry else { return Ok(None) };
+    let Some((super_index, super_archive_size, super_path)) = super_entry else { return Ok(None) };
 
-    let entry = zip.by_index(super_index).context("open super.zst.img")?;
-    let decoder = zstd::stream::read::Decoder::new(entry).context("read the zstd header of super.zst.img")?;
-    let mut prefix = Vec::new();
-    // Read only enough for both the geometry and every metadata copy. The
-    // decoder stops here; the multi-gigabyte payload is never materialized.
-    decoder.take((METADATA_START + MAX_METADATA) as u64).read_to_end(&mut prefix).context("decompress the liblp metadata")?;
-    let layout = parse_liblp(&prefix)?;
+    let read_layout = (|| -> Result<Layout> {
+        let entry = zip.by_index(super_index).context("open super.zst.img")?;
+        let decoder = zstd::stream::read::Decoder::new(entry).context("read the zstd header of super.zst.img")?;
+        let mut prefix = Vec::new();
+        // Read only enough for both the geometry and every metadata copy. The
+        // decoder stops here; the multi-gigabyte payload is never materialized.
+        decoder.take((METADATA_START + MAX_METADATA) as u64).read_to_end(&mut prefix).context("decompress the liblp metadata")?;
+        parse_liblp(&prefix)
+    })();
+    let (layout, fallback) = match read_layout {
+        Ok(layout) => (Some(layout), None),
+        Err(error) => {
+            let reason = format!("{error:#}");
+            let _ = kmsg(&format!("install: cannot read ZhuiMeng logical partitions ({reason}); falling back to the whole super"));
+            (None, Some(reason))
+        }
+    };
 
     let mut images = Vec::new();
     let mut alternatives = Vec::new();
@@ -258,19 +269,42 @@ pub fn inspect<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<Option<Zhuimen
             images.push(image);
         }
     }
-    if images.is_empty() {
-        bail!("the super image has a layout, but the pack carries no ordinary partition images");
+    match layout {
+        Some(layout) => {
+            if images.is_empty() {
+                bail!("the super image has a layout, but the pack carries no ordinary partition images");
+            }
+            Ok(Some(ZhuimengReport {
+                images,
+                logical: layout.logical,
+                logical_extents: layout.extents,
+                alternatives,
+                super_entry_index: super_index,
+                super_archive_size,
+                logical_bytes: layout.logical_bytes,
+                metadata_version: layout.version,
+                whole_super: None,
+                fallback: None,
+            }))
+        }
+        None => Ok(Some(ZhuimengReport {
+            images,
+            logical: Vec::new(),
+            logical_extents: Vec::new(),
+            alternatives,
+            super_entry_index: super_index,
+            super_archive_size,
+            logical_bytes: 0,
+            metadata_version: String::new(),
+            whole_super: Some(BundleImage {
+                index: super_index,
+                entry: super_path,
+                name: "super".to_string(),
+                size: super_archive_size,
+            }),
+            fallback,
+        })),
     }
-    Ok(Some(ZhuimengReport {
-        images,
-        logical: layout.logical,
-        logical_extents: layout.extents,
-        alternatives,
-        super_entry_index: super_index,
-        super_archive_size,
-        logical_bytes: layout.logical_bytes,
-        metadata_version: layout.version,
-    }))
 }
 
 #[cfg(test)]
@@ -383,6 +417,8 @@ mod tests {
         assert_eq!(report.logical_bytes, 208_120 * 512);
         assert_eq!(report.images.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["boot.img"]);
         assert_eq!(report.alternatives.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["APatch.img"]);
+        assert!(report.whole_super.is_none());
+        assert!(report.fallback.is_none());
     }
 
     #[test]
@@ -398,9 +434,35 @@ mod tests {
     }
 
     #[test]
-    fn a_corrupt_super_is_an_error_not_another_bundle() {
+    fn unreadable_partitions_fall_back_to_the_whole_super() {
         let bytes = pack(&raw_super(), b"not zstd");
-        assert!(crate::package::identify(Cursor::new(bytes)).is_err());
+        let Package::Zhuimeng(report) = crate::package::identify(Cursor::new(bytes)).unwrap() else {
+            panic!("an unreadable ZhuiMeng super must stay a ZhuiMeng pack");
+        };
+        assert!(report.logical.is_empty());
+        assert!(report.logical_extents.is_empty());
+        assert_eq!(report.logical_bytes, 0);
+        assert_eq!(report.metadata_version, "");
+        assert_eq!(report.images.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["boot.img"]);
+        assert_eq!(report.alternatives.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["APatch.img"]);
+        let whole = report.whole_super.expect("the whole compressed super is offered");
+        assert_eq!(whole.name, "super");
+        assert_eq!(whole.entry, "zhuimeng/super.zst.img");
+        assert_eq!(whole.size, "not zstd".len() as u64);
+        assert!(report.fallback.is_some());
+
+        // A readable zstd frame with damaged liblp metadata takes the same
+        // fallback instead of rejecting the whole pack.
+        let mut raw = raw_super();
+        raw[METADATA_START + 200] ^= 0xff;
+        let squeezed = zstd::stream::encode_all(raw.as_slice(), 0).unwrap();
+        let Package::Zhuimeng(report) = crate::package::identify(Cursor::new(pack(&raw_super(), &squeezed))).unwrap() else {
+            panic!("damaged liblp metadata must fall back to the whole super");
+        };
+        assert!(report.logical.is_empty());
+        assert!(report.whole_super.is_some());
+        assert!(report.fallback.is_some());
+
         let mut raw = raw_super();
         raw[METADATA_START + 200] ^= 0xff;
         let squeezed = zstd::stream::encode_all(raw.as_slice(), 0).unwrap();

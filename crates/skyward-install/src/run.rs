@@ -446,7 +446,7 @@ fn install<S>(ctx: &mut Context, mount: &Mount<S>, size: u64, file_name: Option<
         // A package chosen on the screen is flashed partition by partition,
         // with the ones the user picked. One the system asked for, and a
         // sideload, still go through the official update engine.
-        Package::Update(update) if matches!(ctx.origin, Origin::File) => flash_payload(ctx, &update),
+        Package::Update(update) if matches!(ctx.origin, Origin::File) => flash_payload(ctx, mount, &update),
         Package::Update(update) => update_system(ctx, mount, &update),
         // The system asks for packages that install themselves, as Android's
         // own recovery takes nothing else; an image needs someone to say
@@ -572,6 +572,11 @@ fn describe(package: &Package) -> String {
         Package::Image(image) if image.layout.sparse => format!("a sparse image of {:?}, {} bytes in its partition", image.kind, image.layout.size),
         Package::Image(image) => format!("an image of {:?}", image.kind),
         Package::Bundle(bundle) => format!("a zip of {} partition images", bundle.images.len()),
+        Package::Zhuimeng(report) if report.whole_super.is_some() => format!(
+            "a ZhuiMeng image pack: {} ordinary images, unreadable logical partitions, whole compressed super fallback, {} root alternatives",
+            report.images.len(),
+            report.alternatives.len()
+        ),
         Package::Zhuimeng(report) => format!(
             "a ZhuiMeng image pack: {} ordinary images, {} logical partitions in compressed super, {} root alternatives",
             report.images.len(),
@@ -940,7 +945,7 @@ fn flash_target(
 /// written before the next is extracted, so the large images are never all
 /// on storage at once. Only a package chosen on the screen takes this path;
 /// sideload and a package the system asked for still use update_engine.
-fn flash_payload(ctx: &mut Context, update: &Update) -> Result<Done> {
+fn flash_payload<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Result<Done> {
     let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
     if let Err(refusal) = package::check(update, &phone(slot)?) {
         return Ok(Done::Decided(Outcome::Refused(refusal)));
@@ -955,18 +960,36 @@ fn flash_payload(ctx: &mut Context, update: &Update) -> Result<Done> {
     if ctx.shared.cancelled() {
         return Ok(Done::Decided(Outcome::Cancelled));
     }
-    let payload = unpayload::Payload::open(fuse::PACKAGE).context("read the update payload")?;
-    ensure!(!payload.is_incremental(), "incremental payloads need the old images and are not supported here");
-    let images: Vec<crate::BundleImage> = payload
-        .partitions()
-        .iter()
-        .enumerate()
-        .filter_map(|(index, partition)| {
-            let size = unpayload::partition::new_size(partition)?;
-            Some(crate::BundleImage { index, entry: partition.partition_name.clone(), name: partition.partition_name.clone(), size })
-        })
-        .collect();
-    ensure!(!images.is_empty(), "the payload names no partition with an image size");
+    // Non-official payloads are often repacked with a layout or metadata that
+    // `unpayload` cannot enumerate. Partition selection is only a convenience:
+    // when it cannot be determined, fall back to applying the whole package
+    // with update_engine, as an ordinary OTA, instead of failing here.
+    let payload = match unpayload::Payload::open(fuse::PACKAGE) {
+        Ok(payload) => payload,
+        Err(error) => {
+            let _ = kmsg(&format!("install: cannot detect payload partitions ({error:#}); falling back to a full update"));
+            return update_system(ctx, mount, update);
+        }
+    };
+    let detected = (|| -> Result<Vec<crate::BundleImage>> {
+        ensure!(!payload.is_incremental(), "incremental payloads need the old images and are not supported here");
+        let partitions = payload.partitions();
+        let mut images = Vec::with_capacity(partitions.len());
+        for (index, partition) in partitions.iter().enumerate() {
+            let size = unpayload::partition::new_size(partition)
+                .with_context(|| format!("partition {} has no image size", partition.partition_name))?;
+            images.push(crate::BundleImage { index, entry: partition.partition_name.clone(), name: partition.partition_name.clone(), size });
+        }
+        ensure!(!images.is_empty(), "the payload names no partition with an image size");
+        Ok(images)
+    })();
+    let images = match detected {
+        Ok(images) => images,
+        Err(error) => {
+            let _ = kmsg(&format!("install: cannot detect payload partitions ({error:#}); falling back to a full update"));
+            return update_system(ctx, mount, update);
+        }
+    };
     ctx.send(Event::Payload { images: images.clone() });
     let (entries, pick) = match ctx.commands.recv() {
         Ok(Command::FlashBundle { entries, slots }) => (entries, slots),
@@ -1178,7 +1201,8 @@ fn flash_zhuimeng(ctx: &mut Context, report: &crate::ZhuimengReport) -> Result<D
     for entry in &entries {
         ensure!(
             report.images.iter().any(|image| &image.entry == entry)
-                || report.logical.iter().any(|image| &image.entry == entry),
+                || report.logical.iter().any(|image| &image.entry == entry)
+                || report.whole_super.as_ref().is_some_and(|image| &image.entry == entry),
             "{entry} is not a partition in this ZhuiMeng pack"
         );
     }
@@ -1251,7 +1275,50 @@ fn flash_zhuimeng(ctx: &mut Context, report: &crate::ZhuimengReport) -> Result<D
         }
         let mut flashed = Vec::new();
         for (number, entry) in entries.iter().enumerate() {
-            if let Some(index) = report.logical.iter().position(|image| &image.entry == entry) {
+            if let Some(found) = report.whole_super.as_ref().filter(|image| &image.entry == entry) {
+                // The partition table could not be read, so the safe fallback is
+                // the whole raw super. Decompress it completely, then write it as
+                // one unslotted image; no liblp metadata is needed for this.
+                ctx.send(Event::BundleImage { index: number, count: entries.len(), name: found.name.clone() });
+                let file = dir.join("super-whole.img");
+                {
+                    ctx.send(Event::Progress(Stage::Extracting { done: 0, total: 0 }));
+                    let zipped = archive.by_index(found.index).context("open super.zst.img")?;
+                    ensure!(zipped.name() == found.entry.as_str(), "the ZhuiMeng pack changed while it was open");
+                    let decoder = zstd::stream::read::Decoder::new(zipped).context("read the zstd stream of super.zst.img")?;
+                    let mut input = BufReader::with_capacity(1 << 20, decoder);
+                    let mut out = File::create(&file).context("create the whole-super temporary file")?;
+                    let mut buf = vec![0u8; 1 << 20];
+                    let mut done = 0u64;
+                    let mut told = Instant::now();
+                    loop {
+                        let got = input.read(&mut buf).context("decompress super.zst.img")?;
+                        if got == 0 {
+                            break;
+                        }
+                        out.write_all(&buf[..got]).context("write the decompressed whole super")?;
+                        done = done.checked_add(got as u64).context("decompressed super size overflows")?;
+                        if told.elapsed() >= PROGRESS_EVERY {
+                            let _ = ctx.events.tell(Event::Progress(Stage::Extracting { done, total: 0 }));
+                            told = Instant::now();
+                        }
+                    }
+                    out.flush().context("flush the whole-super temporary file")?;
+                    ensure!(done > 0, "super.zst.img decompressed to an empty image");
+                    let _ = ctx.events.tell(Event::Progress(Stage::Extracting { done, total: done }));
+                    let _ = kmsg(&format!("install: {} could not be split; decompressed {done} bytes for a whole-super write", found.name));
+                }
+                let length = fs::metadata(&file).context("measure the decompressed whole super")?.len();
+                let device = PathBuf::from(skyward_block::BY_NAME).join(&found.name);
+                let capacity = skyward_block::size_bytes(&device).with_context(|| format!("measure {}", device.display()))?;
+                ensure!(length <= capacity, "the decompressed super is {length} bytes, more than the {capacity} its partition holds");
+                detach_once(ctx)?;
+                let mut open = File::open(&file).context("open the decompressed whole super")?;
+                write_image(ctx, &mut open, &Layout::whole(length), std::slice::from_ref(&device), false)
+                    .with_context(|| format!("write the whole {}", found.name))?;
+                flashed.push(found.name.clone());
+                let _ = fs::remove_file(&file);
+            } else if let Some(index) = report.logical.iter().position(|image| &image.entry == entry) {
                 let found = &report.logical[index];
                 ctx.send(Event::BundleImage { index: number, count: entries.len(), name: found.name.clone() });
                 let file = logical_files[index].as_ref().with_context(|| format!("{} was not extracted", found.name))?;
