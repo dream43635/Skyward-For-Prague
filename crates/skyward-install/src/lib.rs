@@ -127,13 +127,6 @@ pub struct ZhuimengReport {
     pub logical_bytes: u64,
     /// liblp metadata major.minor version.
     pub metadata_version: String,
-    /// Set when the liblp metadata could not be read. The pack then falls
-    /// back to flashing the whole decompressed super instead of individual
-    /// logical partitions; `logical` and `logical_extents` are empty.
-    pub whole_super: Option<BundleImage>,
-    /// Why automatic partition detection fell back to the whole super, for
-    /// diagnostics. `None` means the liblp metadata was read normally.
-    pub fallback: Option<String>,
 }
 
 /// Which slots a picked bundle image goes to.

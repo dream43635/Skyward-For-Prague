@@ -572,11 +572,6 @@ fn describe(package: &Package) -> String {
         Package::Image(image) if image.layout.sparse => format!("a sparse image of {:?}, {} bytes in its partition", image.kind, image.layout.size),
         Package::Image(image) => format!("an image of {:?}", image.kind),
         Package::Bundle(bundle) => format!("a zip of {} partition images", bundle.images.len()),
-        Package::Zhuimeng(report) if report.whole_super.is_some() => format!(
-            "a ZhuiMeng image pack: {} ordinary images, unreadable logical partitions, whole compressed super fallback, {} root alternatives",
-            report.images.len(),
-            report.alternatives.len()
-        ),
         Package::Zhuimeng(report) => format!(
             "a ZhuiMeng image pack: {} ordinary images, {} logical partitions in compressed super, {} root alternatives",
             report.images.len(),
@@ -1201,8 +1196,7 @@ fn flash_zhuimeng(ctx: &mut Context, report: &crate::ZhuimengReport) -> Result<D
     for entry in &entries {
         ensure!(
             report.images.iter().any(|image| &image.entry == entry)
-                || report.logical.iter().any(|image| &image.entry == entry)
-                || report.whole_super.as_ref().is_some_and(|image| &image.entry == entry),
+                || report.logical.iter().any(|image| &image.entry == entry),
             "{entry} is not a partition in this ZhuiMeng pack"
         );
     }
@@ -1275,50 +1269,7 @@ fn flash_zhuimeng(ctx: &mut Context, report: &crate::ZhuimengReport) -> Result<D
         }
         let mut flashed = Vec::new();
         for (number, entry) in entries.iter().enumerate() {
-            if let Some(found) = report.whole_super.as_ref().filter(|image| &image.entry == entry) {
-                // The partition table could not be read, so the safe fallback is
-                // the whole raw super. Decompress it completely, then write it as
-                // one unslotted image; no liblp metadata is needed for this.
-                ctx.send(Event::BundleImage { index: number, count: entries.len(), name: found.name.clone() });
-                let file = dir.join("super-whole.img");
-                {
-                    ctx.send(Event::Progress(Stage::Extracting { done: 0, total: 0 }));
-                    let zipped = archive.by_index(found.index).context("open super.zst.img")?;
-                    ensure!(zipped.name() == found.entry.as_str(), "the ZhuiMeng pack changed while it was open");
-                    let decoder = zstd::stream::read::Decoder::new(zipped).context("read the zstd stream of super.zst.img")?;
-                    let mut input = BufReader::with_capacity(1 << 20, decoder);
-                    let mut out = File::create(&file).context("create the whole-super temporary file")?;
-                    let mut buf = vec![0u8; 1 << 20];
-                    let mut done = 0u64;
-                    let mut told = Instant::now();
-                    loop {
-                        let got = input.read(&mut buf).context("decompress super.zst.img")?;
-                        if got == 0 {
-                            break;
-                        }
-                        out.write_all(&buf[..got]).context("write the decompressed whole super")?;
-                        done = done.checked_add(got as u64).context("decompressed super size overflows")?;
-                        if told.elapsed() >= PROGRESS_EVERY {
-                            let _ = ctx.events.tell(Event::Progress(Stage::Extracting { done, total: 0 }));
-                            told = Instant::now();
-                        }
-                    }
-                    out.flush().context("flush the whole-super temporary file")?;
-                    ensure!(done > 0, "super.zst.img decompressed to an empty image");
-                    let _ = ctx.events.tell(Event::Progress(Stage::Extracting { done, total: done }));
-                    let _ = kmsg(&format!("install: {} could not be split; decompressed {done} bytes for a whole-super write", found.name));
-                }
-                let length = fs::metadata(&file).context("measure the decompressed whole super")?.len();
-                let device = PathBuf::from(skyward_block::BY_NAME).join(&found.name);
-                let capacity = skyward_block::size_bytes(&device).with_context(|| format!("measure {}", device.display()))?;
-                ensure!(length <= capacity, "the decompressed super is {length} bytes, more than the {capacity} its partition holds");
-                detach_once(ctx)?;
-                let mut open = File::open(&file).context("open the decompressed whole super")?;
-                write_image(ctx, &mut open, &Layout::whole(length), std::slice::from_ref(&device), false)
-                    .with_context(|| format!("write the whole {}", found.name))?;
-                flashed.push(found.name.clone());
-                let _ = fs::remove_file(&file);
-            } else if let Some(index) = report.logical.iter().position(|image| &image.entry == entry) {
+            if let Some(index) = report.logical.iter().position(|image| &image.entry == entry) {
                 let found = &report.logical[index];
                 ctx.send(Event::BundleImage { index: number, count: entries.len(), name: found.name.clone() });
                 let file = logical_files[index].as_ref().with_context(|| format!("{} was not extracted", found.name))?;

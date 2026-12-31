@@ -2064,8 +2064,6 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
         Install::BundleChoosing(bundle) => {
             let title = if bundle.payload {
                 l.among("卡刷包 · 选择分区", "卡刷包 · 選擇分區", "OTA package · Choose partitions")
-            } else if bundle.zhuimeng && bundle.zhuimeng_whole {
-                l.among("追梦官改包 · 整包回退", "追夢官改包 · 整包回退", "ZhuiMeng pack · Whole-super fallback")
             } else if bundle.zhuimeng {
                 l.among("追梦官改包 · 选择分区", "追夢官改包 · 選擇分區", "ZhuiMeng pack · Choose partitions")
             } else {
@@ -2075,7 +2073,7 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
             let y = widgets::list(&mut c, t, f, top, &[standing(title, GREEN, Icon::Install, detail)]).bottom;
             let selected = bundle.chosen.iter().filter(|&&on| on).count();
             let count = bundle.images.len();
-            let summary = if bundle.payload || (bundle.zhuimeng && !bundle.zhuimeng_whole) {
+            let summary = if bundle.payload || bundle.zhuimeng {
                 l.among(
                     format!("已选 {selected} / {count} 个分区"),
                     format!("已選 {selected} / {count} 個分區"),
@@ -2102,12 +2100,7 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
                 .map(|image| {
                     let size = fmt::bytes(image.size);
                     if bundle.zhuimeng {
-                        if bundle.zhuimeng_whole && image.name == "super" {
-                            format!(
-                                "{} · {size}",
-                                l.among("整包回退 · 压缩 super", "整包回退 · 壓縮 super", "whole-super fallback · compressed")
-                            )
-                        } else if image.entry.contains('/') {
+                        if image.entry.contains('/') {
                             format!("{} · {size}", l.among("物理分区", "物理分區", "physical"))
                         } else {
                             format!("{} · {size}", l.among("逻辑分区", "邏輯分區", "logical"))
@@ -2135,7 +2128,7 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
                     t,
                     f,
                     images.bottom,
-                    if bundle.payload || (bundle.zhuimeng && !bundle.zhuimeng_whole) {
+                    if bundle.payload || bundle.zhuimeng {
                         l.among(
                             "至少选择一个分区后才能刷入。",
                             "至少選擇一個分區後才能刷入。",
@@ -2181,19 +2174,11 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
                             "Only ticked partitions are written, in list order. Each is extracted from the package, verified and then flashed, so large partitions take a while. Slots apply only to slotted physical partitions; logical partitions go to the current slot, and other partitions stay untouched.",
                         )
                     } else if bundle.zhuimeng {
-                        if bundle.zhuimeng_whole {
-                            l.among(
-                                "未能读取压缩 super 的分区表，已回退为整包模式：只写入勾选的项目；super 会完整解压后直接整块写入，普通物理镜像照常逐个写入。Root 替代镜像不在此列表，槽位只影响支持 A/B 的物理分区。",
-                                "未能讀取壓縮 super 的分區表，已回退為整包模式：只寫入勾選的項目；super 會完整解壓後直接整塊寫入，普通物理鏡像照常逐個寫入。Root 替代鏡像不在此列表，槽位只影響支援 A/B 的物理分區。",
-                                "The compressed super's partition table could not be read, so this is a whole-super fallback: only ticked items are written. The super is fully decompressed and written as one whole image; ordinary physical images are written as usual. Root replacement images are not listed, and slots apply only to slotted physical partitions.",
-                            )
-                        } else {
-                            l.among(
-                                "只写入勾选的物理分区和逻辑分区；逻辑分区从压缩的 super 按需提取到数据分区再校验写入，大分区可能要等一会儿。Root 替代镜像不在此列表，槽位只影响支持 A/B 的物理分区。",
-                                "只寫入勾選的物理分區和邏輯分區；邏輯分區從壓縮的 super 按需提取到資料分區再校驗寫入，大分區可能要等一會兒。Root 替代鏡像不在此列表，槽位只影響支援 A/B 的物理分區。",
-                                "Only ticked physical and logical partitions are written. Logical images are extracted on demand from the compressed super into the data partition, verified and then flashed; large ones take a while. Root replacement images are not listed, and slots apply only to slotted physical partitions.",
-                            )
-                        }
+                        l.among(
+                            "只写入勾选的物理分区和逻辑分区；逻辑分区从压缩的 super 按需提取到数据分区再校验写入，大分区可能要等一会儿。Root 替代镜像不在此列表，槽位只影响支持 A/B 的物理分区。",
+                            "只寫入勾選的物理分區和邏輯分區；邏輯分區從壓縮的 super 按需提取到資料分區再校驗寫入，大分區可能要等一會兒。Root 替代鏡像不在此列表，槽位只影響支援 A/B 的物理分區。",
+                            "Only ticked physical and logical partitions are written. Logical images are extracted on demand from the compressed super into the data partition, verified and then flashed; large ones take a while. Root replacement images are not listed, and slots apply only to slotted physical partitions.",
+                        )
                     } else {
                         l.among(
                             "只写入勾选的镜像；全部选中项先检查通过，再按列表顺序刷入。槽位只影响支持 A/B 的分区，其它分区不会改动。",
@@ -2384,24 +2369,12 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
         Install::BundleFlashing { index, count, name, stage } => {
             let (detail, done) = match stage {
                 Some(Stage::Extracting { done, total }) => {
-                    if *total == 0 {
-                        (
-                            l.among(
-                                "正在完整解压压缩的 super…",
-                                "正在完整解壓壓縮的 super…",
-                                "Decompressing the whole compressed super…",
-                            )
-                            .to_string(),
-                            None,
-                        )
-                    } else {
                     let s = share(*done, *total);
                     let p = percent(s);
                     (
                         l.among(format!("正在从卡刷包提取分区 {p}%"), format!("正在從卡刷包提取分區 {p}%"), format!("Extracting partition from package {p}%")),
                         Some(s),
                     )
-                    }
                 }
                 Some(Stage::Flashing { done, total }) => {
                     let s = share(*done, *total);
