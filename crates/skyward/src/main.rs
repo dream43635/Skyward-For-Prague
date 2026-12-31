@@ -1065,6 +1065,7 @@ fn identify(path: &Path) -> Result<()> {
             }
         }
         Package::Unknown => println!("nothing this recovery installs"),
+        Package::Zhuimeng(_) => println!("a Zhuimeng flash package"),
     }
     Ok(())
 }

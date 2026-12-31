@@ -22,7 +22,7 @@ use skyward_sys::{kmsg, prop};
 use skyward_vab::{Slot, SlotMaps, SnapshotState};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -457,6 +457,7 @@ fn install<S>(ctx: &mut Context, mount: &Mount<S>, size: u64, file_name: Option<
         }))),
         Package::Image(image) => flash_image(ctx, &image, file_name),
         Package::Bundle(bundle) => flash_bundle(ctx, &bundle.images),
+        Package::Zhuimeng(report) => flash_zhuimeng(ctx, &report),
         Package::Script => run_script(ctx, size),
         Package::System(contents) => install_system(ctx, &contents),
         Package::Unknown => Ok(Done::Decided(Outcome::Refused(Refusal::Unknown))),
@@ -571,6 +572,12 @@ fn describe(package: &Package) -> String {
         Package::Image(image) if image.layout.sparse => format!("a sparse image of {:?}, {} bytes in its partition", image.kind, image.layout.size),
         Package::Image(image) => format!("an image of {:?}", image.kind),
         Package::Bundle(bundle) => format!("a zip of {} partition images", bundle.images.len()),
+        Package::Zhuimeng(report) => format!(
+            "a ZhuiMeng image pack: {} ordinary images, {} logical partitions in compressed super, {} root alternatives",
+            report.images.len(),
+            report.logical.len(),
+            report.alternatives.len()
+        ),
         Package::Script => "a zip with an install script".into(),
         Package::System(c) => format!("the system {} {}, to install beside the installed one", c.manifest.name, c.manifest.version),
         Package::Unknown => "a file of no known kind".into(),
@@ -1094,11 +1101,13 @@ fn flash_bundle(ctx: &mut Context, images: &[crate::BundleImage]) -> Result<Done
                 .or_else(|| partitions.iter().find(|candidate| candidate.fits))
                 .with_context(|| format!("{}: no partition on this phone has room for it", found.name))?;
             let target = candidate.target.clone();
-            let slots = pick.slots(target.place, current);
+            // Logical partitions exist only for the current slot. A user's
+            // physical-slot choice must not make a logical partition fail.
+            let slots = if matches!(target.place, Place::Logical) { vec![current] } else { pick.slots(target.place, current) };
             match target.place {
                 Place::Slotted => ensure!(!slots.is_empty(), "no slot chosen for {}", target.name),
                 Place::Single => ensure!(slots.is_empty(), "{} is in no slot", target.name),
-                Place::Logical => ensure!(slots == [current], "{} is a logical partition of slot {current:?}", target.name),
+                Place::Logical => {}
             }
             plans.push(Planned { name: found.name.clone(), file, image, target, dir: block_dir, slots });
         }
@@ -1108,6 +1117,195 @@ fn flash_bundle(ctx: &mut Context, images: &[crate::BundleImage]) -> Result<Done
             flash_target(ctx, &plan.file, &plan.image, &plan.dir, current, &plan.target.name, &plan.target, &plan.slots)
                 .with_context(|| format!("write {}", plan.name))?;
             flashed.push(plan.target.name.clone());
+        }
+        Ok(flashed)
+    })();
+    let _ = fs::remove_dir_all(&dir);
+    let partitions = result?;
+    Ok(Done::Decided(Outcome::FlashedMany { partitions }))
+}
+
+/// Copy `bytes` between `input` and `output`, advancing `done` and telling
+/// the caller after every chunk so that a multi-gigabyte extent can show
+/// progress while it is being decoded from the compressed super image.
+fn stream_bytes<R: Read, W: Write + ?Sized>(
+    input: &mut R,
+    output: &mut W,
+    mut bytes: u64,
+    done: &mut u64,
+    mut report: impl FnMut(u64),
+) -> Result<()> {
+    let mut buf = vec![0u8; 1 << 20];
+    while bytes > 0 {
+        let want = bytes.min(buf.len() as u64) as usize;
+        let got = input.read(&mut buf[..want]).context("read the decompressed super image")?;
+        if got == 0 {
+            bail!("the compressed super image ended before its liblp extents did");
+        }
+        output.write_all(&buf[..got]).context("write an extracted super extent")?;
+        bytes -= got as u64;
+        *done = done.checked_add(got as u64).context("decoded super size overflows")?;
+        report(*done);
+    }
+    Ok(())
+}
+
+/// Flash the partitions picked from a ZhuiMeng image pack. Ordinary images
+/// are unpacked from the zip one at a time; logical partitions are copied
+/// out of the zstd-wrapped raw liblp image at their linear extents without
+/// ever materialising the whole super. Root replacement images are not
+/// offered. All temporary files live on /data, not on the small /tmp tmpfs.
+fn flash_zhuimeng(ctx: &mut Context, report: &crate::ZhuimengReport) -> Result<Done> {
+    if let Some(refusal) = short_of_charge(ctx.origin)? {
+        return Ok(Done::Decided(Outcome::Refused(refusal)));
+    }
+    let state = skyward_vab::snapshot_state()?;
+    if state != SnapshotState::None {
+        return Ok(Done::Decided(Outcome::Refused(Refusal::Pending(state))));
+    }
+    if ctx.shared.cancelled() {
+        return Ok(Done::Decided(Outcome::Cancelled));
+    }
+    ctx.send(Event::Zhuimeng(report.clone()));
+    let (entries, pick) = match ctx.commands.recv() {
+        Ok(Command::FlashBundle { entries, slots }) => (entries, slots),
+        Ok(Command::Cancel) | Err(_) => return Ok(Done::Decided(Outcome::Cancelled)),
+        Ok(other) => bail!("a ZhuiMeng pack waiting for its partitions was told {other:?}"),
+    };
+    ensure!(!entries.is_empty(), "no partition was chosen from the ZhuiMeng pack");
+    let chosen: HashSet<&str> = entries.iter().map(String::as_str).collect();
+    ensure!(chosen.len() == entries.len(), "a partition was chosen more than once");
+    for entry in &entries {
+        ensure!(
+            report.images.iter().any(|image| &image.entry == entry)
+                || report.logical.iter().any(|image| &image.entry == entry),
+            "{entry} is not a partition in this ZhuiMeng pack"
+        );
+    }
+    let current = skyward_vab::current_slot()?.context("not an A/B phone")?;
+    let dir = PathBuf::from("/data/local/tmp").join(format!("skyward-zhuimeng-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).with_context(|| format!("make {}", dir.display()))?;
+    let result = (|| -> Result<Vec<String>> {
+        let mut archive = ZipArchive::new(File::open(fuse::PACKAGE).context("open the ZhuiMeng pack")?)
+            .with_context(|| "read the ZhuiMeng pack as a zip")?;
+        let selected: Vec<usize> = entries
+            .iter()
+            .filter_map(|entry| report.logical.iter().position(|image| &image.entry == entry))
+            .collect();
+        let mut logical_files: Vec<Option<PathBuf>> = (0..report.logical.len()).map(|_| None).collect();
+        if !selected.is_empty() {
+            struct Piece {
+                raw: u64,
+                length: u64,
+                which: usize,
+                file: u64,
+            }
+            let mut jobs = Vec::new();
+            for &index in &selected {
+                let image = &report.logical[index];
+                ensure!(report.logical_extents.len() == report.logical.len(), "the ZhuiMeng super layout is missing extents");
+                let path = dir.join(format!("logical-{index:02}.img"));
+                let out = File::create(&path).with_context(|| format!("make {}", path.display()))?;
+                out.set_len(image.size).with_context(|| format!("reserve {}", path.display()))?;
+                let mut at = 0u64;
+                for extent in &report.logical_extents[index] {
+                    jobs.push(Piece { raw: extent.offset, length: extent.length, which: index, file: at });
+                    at = at
+                        .checked_add(extent.length)
+                        .with_context(|| format!("extent length of {} overflows", image.name))?;
+                }
+                ensure!(at == image.size, "{}: extent lengths do not match its size", image.name);
+                logical_files[index] = Some(path);
+            }
+            jobs.sort_by_key(|piece| piece.raw);
+            let mut end = 0u64;
+            for piece in &jobs {
+                ensure!(piece.raw >= end, "the liblp extents overlap");
+                end = piece.raw.checked_add(piece.length).context("liblp extent end overflows")?;
+            }
+            let total = end;
+            let entry = archive.by_index(report.super_entry_index).context("open super.zst.img")?;
+            let decoder = zstd::stream::read::Decoder::new(entry).context("read the zstd header of super.zst.img")?;
+            let mut input = BufReader::with_capacity(1 << 20, decoder);
+            let mut done = 0u64;
+            let mut told = Instant::now();
+            ctx.send(Event::Progress(Stage::Extracting { done: 0, total }));
+            for piece in jobs {
+                let gap = piece.raw - done;
+                if gap > 0 {
+                    let mut sink = io::sink();
+                    stream_bytes(&mut input, &mut sink, gap, &mut done, |_| {})?;
+                }
+                let path = logical_files[piece.which].as_ref().with_context(|| "a logical image had no temporary file")?;
+                let mut out = OpenOptions::new().write(true).open(path).with_context(|| format!("open {}", path.display()))?;
+                out.seek(SeekFrom::Start(piece.file)).with_context(|| format!("seek {}", path.display()))?;
+                stream_bytes(&mut input, &mut out, piece.length, &mut done, |done| {
+                    if told.elapsed() >= PROGRESS_EVERY || done == total {
+                        let _ = ctx.events.tell(Event::Progress(Stage::Extracting { done: done.min(total), total }));
+                        told = Instant::now();
+                    }
+                })?;
+                out.flush().with_context(|| format!("write {}", path.display()))?;
+            }
+        }
+        let mut flashed = Vec::new();
+        for (number, entry) in entries.iter().enumerate() {
+            if let Some(index) = report.logical.iter().position(|image| &image.entry == entry) {
+                let found = &report.logical[index];
+                ctx.send(Event::BundleImage { index: number, count: entries.len(), name: found.name.clone() });
+                let file = logical_files[index].as_ref().with_context(|| format!("{} was not extracted", found.name))?;
+                let length = fs::metadata(file).with_context(|| format!("measure {}", file.display()))?.len();
+                let mut open = File::open(file).with_context(|| format!("open {}", file.display()))?;
+                let image = image::open(&mut open, length).with_context(|| format!("read {} as a filesystem image", found.name))?;
+                let (partitions, _slot, block_dir) = prepare_image(ctx, &image, Some(&found.name), file)?
+                    .map_err(|refusal| anyhow!("{}: cannot be flashed on this phone ({refusal:?})", found.name))?;
+                let candidate = partitions
+                    .iter()
+                    .find(|candidate| candidate.fits && candidate.target.likely)
+                    .or_else(|| partitions.iter().find(|candidate| candidate.fits))
+                    .with_context(|| format!("{}: no partition on this phone has room for it", found.name))?;
+                let target = candidate.target.clone();
+                ensure!(target.name == found.name, "logical partition {} resolved to the different partition {}", found.name, target.name);
+                ensure!(matches!(target.place, Place::Logical), "{} did not resolve to a logical partition", found.name);
+                let slots = vec![current];
+                flash_target(ctx, file, &image, &block_dir, current, &target.name, &target, &slots)
+                    .with_context(|| format!("write {}", found.name))?;
+                flashed.push(target.name.clone());
+                let _ = fs::remove_file(file);
+            } else {
+                let found = report.images.iter().find(|image| &image.entry == entry).with_context(|| format!("{entry} is not in the ZhuiMeng pack"))?;
+                ctx.send(Event::BundleImage { index: number, count: entries.len(), name: found.name.clone() });
+                let file = dir.join(format!("{number:03}.img"));
+                {
+                    let mut zipped = archive.by_index(found.index).with_context(|| format!("read {entry} from the ZhuiMeng pack"))?;
+                    ensure!(zipped.name() == found.entry.as_str(), "the ZhuiMeng pack changed while it was open");
+                    let mut out = File::create(&file).with_context(|| format!("make {}", file.display()))?;
+                    io::copy(&mut zipped, &mut out).with_context(|| format!("unpack {entry}"))?;
+                    out.flush().with_context(|| format!("write {}", file.display()))?;
+                }
+                let length = fs::metadata(&file).with_context(|| format!("measure {}", file.display()))?.len();
+                let mut open = File::open(&file).with_context(|| format!("open {}", file.display()))?;
+                let image = image::open(&mut open, length).with_context(|| format!("read {} as an image", found.name))?;
+                let (partitions, _slot, block_dir) = prepare_image(ctx, &image, Some(&found.name), &file)?
+                    .map_err(|refusal| anyhow!("{}: cannot be flashed on this phone ({refusal:?})", found.name))?;
+                let candidate = partitions
+                    .iter()
+                    .find(|candidate| candidate.fits && candidate.target.likely)
+                    .or_else(|| partitions.iter().find(|candidate| candidate.fits))
+                    .with_context(|| format!("{}: no partition on this phone has room for it", found.name))?;
+                let target = candidate.target.clone();
+                let slots = if matches!(target.place, Place::Logical) { vec![current] } else { pick.slots(target.place, current) };
+                match target.place {
+                    Place::Slotted => ensure!(!slots.is_empty(), "no slot chosen for {}", target.name),
+                    Place::Single => ensure!(slots.is_empty(), "{} is in no slot", target.name),
+                    Place::Logical => {}
+                }
+                flash_target(ctx, &file, &image, &block_dir, current, &target.name, &target, &slots)
+                    .with_context(|| format!("write {}", found.name))?;
+                flashed.push(target.name.clone());
+                let _ = fs::remove_file(&file);
+            }
         }
         Ok(flashed)
     })();

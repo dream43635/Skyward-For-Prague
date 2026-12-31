@@ -2064,6 +2064,8 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
         Install::BundleChoosing(bundle) => {
             let title = if bundle.payload {
                 l.among("卡刷包 · 选择分区", "卡刷包 · 選擇分區", "OTA package · Choose partitions")
+            } else if bundle.zhuimeng {
+                l.among("追梦官改包 · 选择分区", "追夢官改包 · 選擇分區", "ZhuiMeng pack · Choose partitions")
             } else {
                 l.among("分区镜像包", "分區鏡像包", "Partition image bundle")
             };
@@ -2071,7 +2073,7 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
             let y = widgets::list(&mut c, t, f, top, &[standing(title, GREEN, Icon::Install, detail)]).bottom;
             let selected = bundle.chosen.iter().filter(|&&on| on).count();
             let count = bundle.images.len();
-            let summary = if bundle.payload {
+            let summary = if bundle.payload || bundle.zhuimeng {
                 l.among(
                     format!("已选 {selected} / {count} 个分区"),
                     format!("已選 {selected} / {count} 個分區"),
@@ -2097,7 +2099,17 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
                 .iter()
                 .map(|image| {
                     let size = fmt::bytes(image.size);
-                    if image.entry == image.name { size } else { format!("{} · {size}", image.entry) }
+                    if bundle.zhuimeng {
+                        if image.entry.contains('/') {
+                            format!("{} · {size}", l.among("物理分区", "物理分區", "physical"))
+                        } else {
+                            format!("{} · {size}", l.among("逻辑分区", "邏輯分區", "logical"))
+                        }
+                    } else if image.entry == image.name {
+                        size
+                    } else {
+                        format!("{} · {size}", image.entry)
+                    }
                 })
                 .collect();
             let rows: Vec<Row> = bundle
@@ -2116,7 +2128,7 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
                     t,
                     f,
                     images.bottom,
-                    if bundle.payload {
+                    if bundle.payload || bundle.zhuimeng {
                         l.among(
                             "至少选择一个分区后才能刷入。",
                             "至少選擇一個分區後才能刷入。",
@@ -2161,6 +2173,12 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
                             "只寫入勾選的分區；按列表順序從卡刷包逐個提取、校驗並寫入，大分區可能要等一會兒。槽位只影響支援 A/B 的物理分區，邏輯分區只寫當前槽位，其它分區不會改動。",
                             "Only ticked partitions are written, in list order. Each is extracted from the package, verified and then flashed, so large partitions take a while. Slots apply only to slotted physical partitions; logical partitions go to the current slot, and other partitions stay untouched.",
                         )
+                    } else if bundle.zhuimeng {
+                        l.among(
+                            "只写入勾选的物理分区和逻辑分区；逻辑分区从压缩的 super 按需提取到数据分区再校验写入，大分区可能要等一会儿。Root 替代镜像不在此列表，槽位只影响支持 A/B 的物理分区。",
+                            "只寫入勾選的物理分區和邏輯分區；邏輯分區從壓縮的 super 按需提取到資料分區再校驗寫入，大分區可能要等一會兒。Root 替代鏡像不在此列表，槽位只影響支援 A/B 的物理分區。",
+                            "Only ticked physical and logical partitions are written. Logical images are extracted on demand from the compressed super into the data partition, verified and then flashed; large ones take a while. Root replacement images are not listed, and slots apply only to slotted physical partitions.",
+                        )
                     } else {
                         l.among(
                             "只写入勾选的镜像；全部选中项先检查通过，再按列表顺序刷入。槽位只影响支持 A/B 的分区，其它分区不会改动。",
@@ -2170,6 +2188,117 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
                     },
                 )
             }
+        }
+        Install::Zhuimeng(report) => {
+            // Recognition only. This screen intentionally has no action
+            // buttons: leaving it cancels the inspection without writing.
+            let title = l.among("追梦官改包 · 仅识别", "追夢官改包 · 僅識別", "ZhuiMeng pack · Recognise only");
+            let detail = s.package_name.as_deref().unwrap_or(title);
+            let mut y = widgets::list(&mut c, t, f, top, &[standing(title, ORANGE, Icon::Install, detail)]).bottom;
+            y = widgets::info_card(
+                &mut c,
+                t,
+                f,
+                y + t.m.dp(12.0),
+                &[
+                    (
+                        l.among("只读识别", "唯讀識別", "Read-only"),
+                        l.among(
+                            "已识别包内分区布局。没有向任何分区写入数据，也没有刷入按钮。",
+                            "已識別包內分區配置。沒有向任何分區寫入資料，也沒有刷入按鈕。",
+                            "The partition layout was read. Nothing was written, and this screen has no flash button.",
+                        )
+                        .into(),
+                    ),
+                    (
+                        l.among("liblp 元数据", "liblp 中繼資料", "liblp metadata"),
+                        format!(
+                            "{} · {}",
+                            if report.metadata_version.is_empty() { "?" } else { &report.metadata_version },
+                            l.among(
+                                "已通过副本校验和检查；下一版再接入分区选择与刷写。",
+                                "已通過副本校驗和檢查；下一版再接入分區選擇與刷寫。",
+                                "A copy passed checksum validation; partition choices and flashing come in a later version.",
+                            )
+                        ),
+                    ),
+                    (
+                        l.among("普通分区镜像", "一般分區鏡像", "Ordinary partition images"),
+                        format!("{}", report.images.len()),
+                    ),
+                    (
+                        l.among("逻辑分区", "邏輯分區", "Logical partitions"),
+                        format!(
+                            "{} · {}",
+                            report.logical.len(),
+                            l.among(
+                                format!("共 {}，位于压缩的 super.zst.img 中", fmt::bytes(report.logical_bytes)),
+                                format!("共 {}，位於壓縮的 super.zst.img 中", fmt::bytes(report.logical_bytes)),
+                                format!("{} in total, inside compressed super.zst.img", fmt::bytes(report.logical_bytes)),
+                            )
+                        ),
+                    ),
+                    (
+                        l.among("Root 替代镜像", "Root 替代鏡像", "Root alternative images"),
+                        format!(
+                            "{} · {}",
+                            report.alternatives.len(),
+                            l.among("仅列出，不当作普通分区", "僅列出，不當作一般分區", "Listed only, not treated as ordinary partitions")
+                        ),
+                    ),
+                ],
+            );
+
+            y = widgets::section_first(&mut c, t, f, y + t.m.dp(12.0), &l.among(
+                format!("普通分区镜像 · {}", report.images.len()),
+                format!("一般分區鏡像 · {}", report.images.len()),
+                format!("Ordinary partition images · {}", report.images.len()),
+            ));
+            let sizes: Vec<String> = report.images.iter().map(|image| fmt::bytes(image.size)).collect();
+            let rows: Vec<Row> = report
+                .images
+                .iter()
+                .zip(&sizes)
+                .map(|(image, size)| Row::new(&image.name).trail(Trail::Text(size)))
+                .collect();
+            y = widgets::list(&mut c, t, f, y, &rows).bottom;
+
+            y = widgets::section_first(&mut c, t, f, y + t.m.dp(12.0), &l.among(
+                format!("super 内的逻辑分区 · {}", report.logical.len()),
+                format!("super 內的邏輯分區 · {}", report.logical.len()),
+                format!("Logical partitions inside super · {}", report.logical.len()),
+            ));
+            let sizes: Vec<String> = report.logical.iter().map(|image| fmt::bytes(image.size)).collect();
+            let rows: Vec<Row> = report
+                .logical
+                .iter()
+                .zip(&sizes)
+                .map(|(image, size)| Row::new(&image.name).subtitle(&image.entry).trail(Trail::Text(size)))
+                .collect();
+            y = widgets::list(&mut c, t, f, y, &rows).bottom;
+
+            y = widgets::section_first(&mut c, t, f, y + t.m.dp(12.0), &l.among(
+                format!("Root 替代镜像 · {}", report.alternatives.len()),
+                format!("Root 替代鏡像 · {}", report.alternatives.len()),
+                format!("Root alternative images · {}", report.alternatives.len()),
+            ));
+            let sizes: Vec<String> = report.alternatives.iter().map(|image| fmt::bytes(image.size)).collect();
+            let rows: Vec<Row> = report
+                .alternatives
+                .iter()
+                .zip(&sizes)
+                .map(|(image, size)| {
+                    let replaces = if image.name.eq_ignore_ascii_case("APatch.img") { "boot" } else { "init_boot" };
+                    Row::new(&image.name).subtitle(replaces).trail(Trail::Text(size))
+                })
+                .collect();
+            y = widgets::list(&mut c, t, f, y, &rows).bottom;
+            let archive = format!(
+                "{} {}",
+                l.among("压缩的超级分区镜像", "壓縮的超級分區鏡像", "Compressed super image"),
+                fmt::bytes(report.super_archive_size)
+            );
+            widgets::footnote(&mut c, t, f, y, &archive)
         }
         Install::Confirming { version, wipe } => {
             use texts::installing::confirm;

@@ -16,6 +16,7 @@ pub mod script;
 pub mod signature;
 pub mod upgrade;
 pub mod wipe;
+pub mod zhuimeng;
 
 #[cfg(target_os = "android")]
 mod ffs;
@@ -99,6 +100,35 @@ pub struct Bundle {
     pub images: Vec<BundleImage>,
 }
 
+/// What a ZhuiMeng image pack holds. Its real partitions are split between
+/// ordinary image files and the logical partitions inside a zstd-wrapped
+/// raw liblp super image; the images under `alternatives` replace a boot
+/// partition only when that pack's root option is used.
+///
+/// Reading this report never writes a partition; the chosen images can be
+/// flashed afterwards through [`Command::FlashBundle`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ZhuimengReport {
+    /// Ordinary fastboot-style images, excluding root replacements and the
+    /// compressed super image.
+    pub images: Vec<BundleImage>,
+    /// Logical partitions found in the active liblp metadata slot, named
+    /// without their slot suffix (for example `mi_ext`).
+    pub logical: Vec<BundleImage>,
+    /// The linear extents of each logical partition in `logical`, in the
+    /// same order. Offsets are from the start of the raw super image.
+    pub logical_extents: Vec<Vec<zhuimeng::Extent>>,
+    /// Root implementations that replace boot or init_boot.
+    pub alternatives: Vec<BundleImage>,
+    pub super_entry_index: usize,
+    /// Size of `super.zst.img` as stored in the zip's directory.
+    pub super_archive_size: u64,
+    /// Sum of the active logical partitions' linear extents.
+    pub logical_bytes: u64,
+    /// liblp metadata major.minor version.
+    pub metadata_version: String,
+}
+
 /// Which slots a picked bundle image goes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BundleSlots {
@@ -168,6 +198,9 @@ pub enum Event {
     /// The next image of a bundle is being prepared and written: its
     /// sequence number, the number of images picked, and its file name.
     BundleImage { index: usize, count: usize, name: String },
+    /// A ZhuiMeng image pack was read without writing anything. The page
+    /// only shows what was recognised; leaving it cancels the inspection.
+    Zhuimeng(ZhuimengReport),
     /// A zip that installs itself by running the script inside it, held
     /// until [`Command::Install`]: a script may write over any partition,
     /// so it always waits.

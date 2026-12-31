@@ -94,6 +94,9 @@ pub enum Install {
     /// A bundle is being checked, unpacked, or its chosen images written;
     /// `name` is the image being written and `count` how many were chosen.
     BundleFlashing { index: usize, count: usize, name: String, stage: Option<Stage> },
+    /// A ZhuiMeng image pack has been recognised. This page is read-only:
+    /// no partition has been written and it offers nothing to flash.
+    Zhuimeng(ZhuimengReport),
     /// A zip with an install script waits for the user to agree to run it.
     ConfirmingScript,
     /// A system to install beside the installed one waits for the room its
@@ -152,17 +155,28 @@ pub struct BundleChoice {
     /// These images are rebuilt from the operations of a payload update
     /// package, rather than unpacked from files in a zip.
     pub payload: bool,
+    /// These images come from a ZhuiMeng pack: ordinary zip images plus
+    /// the logical partitions inside its compressed super.
+    pub zhuimeng: bool,
 }
 
 impl BundleChoice {
     pub fn new(images: Vec<BundleImage>) -> BundleChoice {
         let chosen = vec![true; images.len()];
-        BundleChoice { images, chosen, slots: BundleSlots::Current, payload: false }
+        BundleChoice { images, chosen, slots: BundleSlots::Current, payload: false, zhuimeng: false }
     }
 
     pub fn from_payload(images: Vec<BundleImage>) -> BundleChoice {
         let mut choice = BundleChoice::new(images);
         choice.payload = true;
+        choice
+    }
+
+    pub fn from_zhuimeng(report: ZhuimengReport) -> BundleChoice {
+        let mut images = report.images;
+        images.extend(report.logical);
+        let mut choice = BundleChoice::new(images);
+        choice.zhuimeng = true;
         choice
     }
 
@@ -304,6 +318,7 @@ impl App {
             Event::Image { .. }
                 | Event::Bundle { .. }
                 | Event::Payload { .. }
+                | Event::Zhuimeng(_)
                 | Event::BundleImage { .. }
                 | Event::Ready { .. }
                 | Event::Script
@@ -330,6 +345,7 @@ impl App {
             Event::BundleImage { index, count, name } => {
                 *install = Install::BundleFlashing { index, count, name, stage: None };
             }
+            Event::Zhuimeng(report) => *install = Install::BundleChoosing(BundleChoice::from_zhuimeng(report)),
             Event::Script => *install = Install::ConfirmingScript,
             Event::System { name, version, sizes } => *install = Install::SystemChoosing(SystemChoice { name, version, sizes, size: 0 }),
             Event::Running => {

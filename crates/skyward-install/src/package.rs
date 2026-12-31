@@ -5,7 +5,7 @@
 //! recovery checks it.
 
 use crate::image::{self, Image};
-use crate::{Bundle, BundleImage, Refusal};
+use crate::{Bundle, BundleImage, Refusal, ZhuimengReport};
 use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -32,6 +32,9 @@ pub enum Package {
     System(skyward_systems::package::Contents),
     /// A zip of fastboot-style partition images, to flash some or all.
     Bundle(Bundle),
+    /// A ZhuiMeng image pack with a zstd-wrapped raw liblp super image,
+    /// recognised read-only.
+    Zhuimeng(ZhuimengReport),
     Unknown,
 }
 
@@ -99,6 +102,9 @@ pub fn identify<R: Read + Seek>(mut file: R) -> Result<Package> {
     }
     if zip.index_for_name(UPDATE_BINARY).is_some() {
         return Ok(Package::Script);
+    }
+    if let Some(report) = crate::zhuimeng::inspect(&mut zip)? {
+        return Ok(Package::Zhuimeng(report));
     }
     if let Some(bundle) = images(&mut zip)? {
         return Ok(Package::Bundle(bundle));

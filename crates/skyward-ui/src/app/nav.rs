@@ -359,6 +359,7 @@ impl App {
                 | Install::Waiting
                 | Install::Choosing(_)
                 | Install::BundleChoosing(_)
+                | Install::Zhuimeng(_)
                 | Install::SystemChoosing(_)
                 | Install::Confirming { .. }
                 | Install::ConfirmingScript => {
