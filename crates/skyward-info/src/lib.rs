@@ -19,7 +19,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Upstream's `VERSION` (0.6.1) stays as it is for MTP and diagnostics.
 /// Bump this and tag the release `v<PORT_VERSION without the v>` when a new
 /// build is published.
-pub const PORT_VERSION: &str = "v0.5.3";
+pub const PORT_VERSION: &str = "v0.5.2";
 
 const CPU: &str = "/sys/devices/system/cpu";
 const POWER_SUPPLY: &str = "/sys/class/power_supply";
