@@ -158,30 +158,42 @@ pub struct BundleChoice {
     /// These images come from a ZhuiMeng pack: ordinary zip images plus
     /// the logical partitions inside its compressed super.
     pub zhuimeng: bool,
+    /// Only a package signed with this phone's official key may choose
+    /// partitions. Everything else is shown as a locked full selection.
+    pub official: bool,
 }
 
 impl BundleChoice {
-    pub fn new(images: Vec<BundleImage>) -> BundleChoice {
+    pub fn new(images: Vec<BundleImage>, official: bool) -> BundleChoice {
         let chosen = vec![true; images.len()];
-        BundleChoice { images, chosen, slots: BundleSlots::Current, payload: false, zhuimeng: false }
+        BundleChoice { images, chosen, slots: BundleSlots::Current, payload: false, zhuimeng: false, official }
     }
 
-    pub fn from_payload(images: Vec<BundleImage>) -> BundleChoice {
-        let mut choice = BundleChoice::new(images);
+    pub fn from_payload(images: Vec<BundleImage>, official: bool) -> BundleChoice {
+        let mut choice = BundleChoice::new(images, official);
         choice.payload = true;
         choice
     }
 
-    pub fn from_zhuimeng(report: ZhuimengReport) -> BundleChoice {
+    pub fn from_zhuimeng(report: ZhuimengReport, official: bool) -> BundleChoice {
         let mut images = report.images;
         images.extend(report.logical);
-        let mut choice = BundleChoice::new(images);
+        let mut choice = BundleChoice::new(images, official);
         choice.zhuimeng = true;
         choice
     }
 
     pub fn chosen_entries(&self) -> Vec<String> {
+        if !self.official {
+            return self.images.iter().map(|image| image.entry.clone()).collect();
+        }
         self.images.iter().zip(&self.chosen).filter(|(_, on)| **on).map(|(image, _)| image.entry.clone()).collect()
+    }
+
+    /// The slot selection is only live for official packages; third-party
+    /// packages always go to the current slot.
+    pub fn target_slots(&self) -> BundleSlots {
+        if self.official { self.slots } else { BundleSlots::Current }
     }
 }
 
@@ -318,7 +330,7 @@ impl App {
             Event::Image { .. }
                 | Event::Bundle { .. }
                 | Event::Payload { .. }
-                | Event::Zhuimeng(_)
+                | Event::Zhuimeng { .. }
                 | Event::BundleImage { .. }
                 | Event::Ready { .. }
                 | Event::Script
@@ -340,12 +352,12 @@ impl App {
                 }
             }
             Event::Image { kind, size, partitions } => *install = Install::Choosing(Choice::new(kind, size, partitions)),
-            Event::Bundle { images } => *install = Install::BundleChoosing(BundleChoice::new(images)),
-            Event::Payload { images } => *install = Install::BundleChoosing(BundleChoice::from_payload(images)),
+            Event::Bundle { images, official } => *install = Install::BundleChoosing(BundleChoice::new(images, official)),
+            Event::Payload { images, official } => *install = Install::BundleChoosing(BundleChoice::from_payload(images, official)),
             Event::BundleImage { index, count, name } => {
                 *install = Install::BundleFlashing { index, count, name, stage: None };
             }
-            Event::Zhuimeng(report) => *install = Install::BundleChoosing(BundleChoice::from_zhuimeng(report)),
+            Event::Zhuimeng { report, official } => *install = Install::BundleChoosing(BundleChoice::from_zhuimeng(report, official)),
             Event::Script => *install = Install::ConfirmingScript,
             Event::System { name, version, sizes } => *install = Install::SystemChoosing(SystemChoice { name, version, sizes, size: 0 }),
             Event::Running => {

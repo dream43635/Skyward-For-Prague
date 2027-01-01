@@ -189,18 +189,23 @@ pub enum Event {
     Image { kind: ImageKind, size: u64, partitions: Vec<Candidate> },
     /// A zip of partition images, held until [`Command::FlashBundle`]
     /// names the ones to write and the slots.
-    Bundle { images: Vec<BundleImage> },
+    Bundle {
+        images: Vec<BundleImage>,
+        /// Only a package carrying this phone's official signature may
+        /// choose partitions; every other package is flashed in full.
+        official: bool,
+    },
     /// A full payload update package, whose partitions the user may pick:
     /// each is named as its manifest names it, in manifest order, with the
     /// size of the image it will be extracted to. Held until
     /// [`Command::FlashBundle`] names the ones to write and the slots.
-    Payload { images: Vec<BundleImage> },
+    Payload { images: Vec<BundleImage>, official: bool },
     /// The next image of a bundle is being prepared and written: its
     /// sequence number, the number of images picked, and its file name.
     BundleImage { index: usize, count: usize, name: String },
     /// A ZhuiMeng image pack was read without writing anything. The page
     /// only shows what was recognised; leaving it cancels the inspection.
-    Zhuimeng(ZhuimengReport),
+    Zhuimeng { report: ZhuimengReport, official: bool },
     /// A zip that installs itself by running the script inside it, held
     /// until [`Command::Install`]: a script may write over any partition,
     /// so it always waits.

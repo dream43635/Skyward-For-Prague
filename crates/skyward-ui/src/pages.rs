@@ -2062,17 +2062,36 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
             }
         }
         Install::BundleChoosing(bundle) => {
-            let title = if bundle.payload {
+            let title = if bundle.official && bundle.payload {
                 l.among("卡刷包 · 选择分区", "卡刷包 · 選擇分區", "OTA package · Choose partitions")
-            } else if bundle.zhuimeng {
+            } else if bundle.official && bundle.zhuimeng {
                 l.among("追梦官改包 · 选择分区", "追夢官改包 · 選擇分區", "ZhuiMeng pack · Choose partitions")
-            } else {
+            } else if bundle.payload {
+                l.among("卡刷包 · 全部分区", "卡刷包 · 全部分區", "OTA package · All partitions")
+            } else if bundle.zhuimeng {
+                l.among("追梦官改包 · 全部分区", "追夢官改包 · 全部分區", "ZhuiMeng pack · All partitions")
+            } else if bundle.official {
                 l.among("分区镜像包", "分區鏡像包", "Partition image bundle")
+            } else {
+                l.among("分区镜像包 · 全部镜像", "分區鏡像包 · 全部鏡像", "Partition image bundle · All images")
             };
             let detail = s.package_name.as_deref().unwrap_or(title);
-            let y = widgets::list(&mut c, t, f, top, &[standing(title, GREEN, Icon::Install, detail)]).bottom;
-            let selected = bundle.chosen.iter().filter(|&&on| on).count();
+            let mut y = widgets::list(&mut c, t, f, top, &[standing(title, GREEN, Icon::Install, detail)]).bottom;
             let count = bundle.images.len();
+            if !bundle.official {
+                let notice = standing(
+                    l.among("暂未支持选择分区", "暫未支援選擇分區", "Partition selection is not supported yet"),
+                    ORANGE,
+                    Icon::Lock,
+                    l.among(
+                        "检测到这是第三方或未签名包，将刷入包内全部分区。",
+                        "偵測到這是第三方或未簽章包，將刷入包內全部分區。",
+                        "This third-party or unsigned package will flash all included partitions.",
+                    ),
+                );
+                y = widgets::list(&mut c, t, f, y, &[notice]).bottom;
+            }
+            let selected = if bundle.official { bundle.chosen.iter().filter(|&&on| on).count() } else { count };
             let summary = if bundle.payload || bundle.zhuimeng {
                 l.among(
                     format!("已选 {selected} / {count} 个分区"),
@@ -2089,11 +2108,16 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
             let y = widgets::section(&mut c, t, f, y, &summary);
             let all = selected == count;
             let none = selected == 0;
-            let quick = widgets::list(&mut c, t, f, y, &[
-                Row::new(l.among("全选", "全選", "Select all")).trail(Trail::Check(all)),
-                Row::new(l.among("取消全选", "取消全選", "Clear selection")).trail(Trail::Check(none)),
-            ]);
-            out.extend(hits(&quick.rows, &[Action::BundleAll(true), Action::BundleAll(false)]));
+            let images_top = if bundle.official {
+                let quick = widgets::list(&mut c, t, f, y, &[
+                    Row::new(l.among("全选", "全選", "Select all")).trail(Trail::Check(all)),
+                    Row::new(l.among("取消全选", "取消全選", "Clear selection")).trail(Trail::Check(none)),
+                ]);
+                out.extend(hits(&quick.rows, &[Action::BundleAll(true), Action::BundleAll(false)]));
+                quick.bottom
+            } else {
+                y
+            };
             let details: Vec<String> = bundle
                 .images
                 .iter()
@@ -2117,12 +2141,18 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
                 .iter()
                 .zip(&details)
                 .enumerate()
-                .map(|(k, (image, detail))| Row::new(&image.name).subtitle(detail).trail(Trail::Check(bundle.chosen[k])))
+                .map(|(k, (image, detail))| {
+                    Row::new(&image.name)
+                        .subtitle(detail)
+                        .trail(Trail::Check(if bundle.official { bundle.chosen[k] } else { true }))
+                })
                 .collect();
-            let images = widgets::list(&mut c, t, f, quick.bottom, &rows);
-            let actions: Vec<Action> = (0..count).map(Action::BundleImage).collect();
-            out.extend(hits(&images.rows, &actions));
-            if none {
+            let images = widgets::list(&mut c, t, f, images_top, &rows);
+            if bundle.official {
+                let actions: Vec<Action> = (0..count).map(Action::BundleImage).collect();
+                out.extend(hits(&images.rows, &actions));
+            }
+            if bundle.official && none {
                 widgets::footnote(
                     &mut c,
                     t,
@@ -2144,30 +2174,42 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
                 )
             } else {
                 let y = widgets::section(&mut c, t, f, images.bottom, l.pick(texts::slot::TITLE));
-                let titles = BundleSlots::ALL.map(|p| {
-                    pick_title(
-                        l,
-                        match p {
-                            BundleSlots::Current => Pick::Current,
-                            BundleSlots::Other => Pick::Other,
-                            BundleSlots::Both => Pick::Both,
-                        },
-                        i.slot,
-                    )
-                });
-                let slot_rows: Vec<Row> =
-                    BundleSlots::ALL.iter().zip(&titles).map(|(p, title)| Row::new(title).trail(Trail::Check(*p == bundle.slots))).collect();
-                let slot_list = widgets::list(&mut c, t, f, y, &slot_rows);
-                out.extend(hits(&slot_list.rows, &BundleSlots::ALL.map(Action::BundleSlots)));
+                let slots_bottom = if bundle.official {
+                    let titles = BundleSlots::ALL.map(|p| {
+                        pick_title(
+                            l,
+                            match p {
+                                BundleSlots::Current => Pick::Current,
+                                BundleSlots::Other => Pick::Other,
+                                BundleSlots::Both => Pick::Both,
+                            },
+                            i.slot,
+                        )
+                    });
+                    let slot_rows: Vec<Row> =
+                        BundleSlots::ALL.iter().zip(&titles).map(|(p, title)| Row::new(title).trail(Trail::Check(*p == bundle.slots))).collect();
+                    let slot_list = widgets::list(&mut c, t, f, y, &slot_rows);
+                    out.extend(hits(&slot_list.rows, &BundleSlots::ALL.map(Action::BundleSlots)));
+                    slot_list.bottom
+                } else {
+                    let title = pick_title(l, Pick::Current, i.slot);
+                    widgets::list(&mut c, t, f, y, &[Row::new(&title).trail(Trail::Check(true))]).bottom
+                };
                 let (label, danger) = confirm_label(Confirm::Flash, cx.state);
-                let track = widgets::confirm(&mut c, t, f, slot_list.bottom + t.m.dp(24.0), label, danger, s.confirm);
+                let track = widgets::confirm(&mut c, t, f, slots_bottom + t.m.dp(24.0), label, danger, s.confirm);
                 out.push(Hit { rect: track, action: Action::Confirm(Confirm::Flash) });
                 widgets::footnote(
                     &mut c,
                     t,
                     f,
                     track.y + track.h,
-                    if bundle.payload {
+                    if !bundle.official {
+                        l.among(
+                            "已强制刷入包内全部分区，槽位固定为当前槽位。",
+                            "已強制刷入包內全部分區，槽位固定為當前槽位。",
+                            "Every partition in the package is forced, on the current slot only.",
+                        )
+                    } else if bundle.payload {
                         l.among(
                             "只写入勾选的分区；按列表顺序从卡刷包逐个提取、校验并写入，大分区可能要等一会儿。槽位只影响支持 A/B 的物理分区，逻辑分区只写当前槽位，其它分区不会改动。",
                             "只寫入勾選的分區；按列表順序從卡刷包逐個提取、校驗並寫入，大分區可能要等一會兒。槽位只影響支援 A/B 的物理分區，邏輯分區只寫當前槽位，其它分區不會改動。",

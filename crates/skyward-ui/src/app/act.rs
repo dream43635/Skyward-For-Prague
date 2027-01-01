@@ -238,6 +238,7 @@ impl App {
             }
             Action::BundleImage(k) => {
                 if let Install::BundleChoosing(bundle) = &mut self.state.install
+                    && bundle.official
                     && let Some(on) = bundle.chosen.get_mut(k)
                 {
                     *on = !*on;
@@ -246,14 +247,18 @@ impl App {
                 }
             }
             Action::BundleAll(on) => {
-                if let Install::BundleChoosing(bundle) = &mut self.state.install {
+                if let Install::BundleChoosing(bundle) = &mut self.state.install
+                    && bundle.official
+                {
                     bundle.chosen.fill(on);
                     self.state.confirm = 0.0;
                     self.refresh();
                 }
             }
             Action::BundleSlots(slots) => {
-                if let Install::BundleChoosing(bundle) = &mut self.state.install {
+                if let Install::BundleChoosing(bundle) = &mut self.state.install
+                    && bundle.official
+                {
                     bundle.slots = slots;
                     self.refresh();
                 }
@@ -1311,7 +1316,7 @@ impl App {
                     let entries = bundle.chosen_entries();
                     if !entries.is_empty() {
                         let count = entries.len();
-                        fx.push(Effect::FlashBundle { entries, slots: bundle.slots });
+                        fx.push(Effect::FlashBundle { entries, slots: bundle.target_slots() });
                         self.state.install = Install::BundleFlashing { index: 0, count, name: String::new(), stage: None };
                         self.refresh();
                     }

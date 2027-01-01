@@ -446,7 +446,7 @@ fn install<S>(ctx: &mut Context, mount: &Mount<S>, size: u64, file_name: Option<
         // A package chosen on the screen is flashed partition by partition,
         // with the ones the user picked. One the system asked for, and a
         // sideload, still go through the official update engine.
-        Package::Update(update) if matches!(ctx.origin, Origin::File) => flash_payload(ctx, mount, &update),
+        Package::Update(update) if matches!(ctx.origin, Origin::File) => flash_payload(ctx, mount, &update, size),
         Package::Update(update) => update_system(ctx, mount, &update),
         // The system asks for packages that install themselves, as Android's
         // own recovery takes nothing else; an image needs someone to say
@@ -456,8 +456,8 @@ fn install<S>(ctx: &mut Context, mount: &Mount<S>, size: u64, file_name: Option<
             _ => Refusal::Image,
         }))),
         Package::Image(image) => flash_image(ctx, &image, file_name),
-        Package::Bundle(bundle) => flash_bundle(ctx, &bundle.images),
-        Package::Zhuimeng(report) => flash_zhuimeng(ctx, &report),
+        Package::Bundle(bundle) => flash_bundle(ctx, &bundle.images, size),
+        Package::Zhuimeng(report) => flash_zhuimeng(ctx, &report, size),
         Package::Script => run_script(ctx, size),
         Package::System(contents) => install_system(ctx, &contents),
         Package::Unknown => Ok(Done::Decided(Outcome::Refused(Refusal::Unknown))),
@@ -940,7 +940,18 @@ fn flash_target(
 /// written before the next is extracted, so the large images are never all
 /// on storage at once. Only a package chosen on the screen takes this path;
 /// sideload and a package the system asked for still use update_engine.
-fn flash_payload<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Result<Done> {
+/// Whether the package is signed with one of this phone's official update
+/// keys. Only official packages may pick partitions; others are forced to
+/// flash everything. `None` means the user stopped the check.
+fn official_package(ctx: &Context, size: u64) -> Result<Option<bool>> {
+    Ok(match verify_signature(ctx, size)? {
+        Verdict::Signed => Some(true),
+        Verdict::Stopped => None,
+        Verdict::Unsigned | Verdict::Unverified => Some(false),
+    })
+}
+
+fn flash_payload<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update, size: u64) -> Result<Done> {
     let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
     if let Err(refusal) = package::check(update, &phone(slot)?) {
         return Ok(Done::Decided(Outcome::Refused(refusal)));
@@ -985,12 +996,22 @@ fn flash_payload<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Res
             return update_system(ctx, mount, update);
         }
     };
-    ctx.send(Event::Payload { images: images.clone() });
-    let (entries, pick) = match ctx.commands.recv() {
+    let official = match official_package(ctx, size)? {
+        Some(official) => official,
+        None => return Ok(Done::Decided(Outcome::Cancelled)),
+    };
+    let _ = kmsg(&format!("install: payload official={official}; partition choice allowed={official}"));
+    ctx.send(Event::Payload { images: images.clone(), official });
+    let (mut entries, mut pick) = match ctx.commands.recv() {
         Ok(Command::FlashBundle { entries, slots }) => (entries, slots),
         Ok(Command::Cancel) | Err(_) => return Ok(Done::Decided(Outcome::Cancelled)),
         Ok(other) => bail!("a payload waiting for its partitions was told {other:?}"),
     };
+    if !official {
+        entries = images.iter().map(|image| image.entry.clone()).collect();
+        pick = BundleSlots::Current;
+        let _ = kmsg("install: non-official payload forced to all partitions on the current slot");
+    }
     ensure!(!entries.is_empty(), "no partition was chosen from the payload");
     let chosen: HashSet<&str> = entries.iter().map(String::as_str).collect();
     ensure!(chosen.len() == entries.len(), "a partition was chosen more than once");
@@ -1067,16 +1088,26 @@ fn flash_payload<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Res
 /// Flash the chosen images of a zip of partition images, each to the
 /// partition it is named for or its metadata points to. All chosen images
 /// are checked and unpacked before the first byte is written.
-fn flash_bundle(ctx: &mut Context, images: &[crate::BundleImage]) -> Result<Done> {
+fn flash_bundle(ctx: &mut Context, images: &[crate::BundleImage], size: u64) -> Result<Done> {
     if let Some(refusal) = short_of_charge(ctx.origin)? {
         return Ok(Done::Decided(Outcome::Refused(refusal)));
     }
-    ctx.send(Event::Bundle { images: images.to_vec() });
-    let (entries, pick) = match ctx.commands.recv() {
+    let official = match official_package(ctx, size)? {
+        Some(official) => official,
+        None => return Ok(Done::Decided(Outcome::Cancelled)),
+    };
+    let _ = kmsg(&format!("install: image bundle official={official}; image choice allowed={official}"));
+    ctx.send(Event::Bundle { images: images.to_vec(), official });
+    let (mut entries, mut pick) = match ctx.commands.recv() {
         Ok(Command::FlashBundle { entries, slots }) => (entries, slots),
         Ok(Command::Cancel) | Err(_) => return Ok(Done::Decided(Outcome::Cancelled)),
         Ok(other) => bail!("a bundle waiting for its images was told {other:?}"),
     };
+    if !official {
+        entries = images.iter().map(|image| image.entry.clone()).collect();
+        pick = BundleSlots::Current;
+        let _ = kmsg("install: non-official image bundle forced to all images on the current slot");
+    }
     ensure!(!entries.is_empty(), "no image was chosen from the bundle");
     let chosen: HashSet<&str> = entries.iter().map(String::as_str).collect();
     ensure!(chosen.len() == entries.len(), "an image was chosen more than once");
@@ -1173,7 +1204,7 @@ fn stream_bytes<R: Read, W: Write + ?Sized>(
 /// out of the zstd-wrapped raw liblp image at their linear extents without
 /// ever materialising the whole super. Root replacement images are not
 /// offered. All temporary files live on /data, not on the small /tmp tmpfs.
-fn flash_zhuimeng(ctx: &mut Context, report: &crate::ZhuimengReport) -> Result<Done> {
+fn flash_zhuimeng(ctx: &mut Context, report: &crate::ZhuimengReport, size: u64) -> Result<Done> {
     if let Some(refusal) = short_of_charge(ctx.origin)? {
         return Ok(Done::Decided(Outcome::Refused(refusal)));
     }
@@ -1184,12 +1215,22 @@ fn flash_zhuimeng(ctx: &mut Context, report: &crate::ZhuimengReport) -> Result<D
     if ctx.shared.cancelled() {
         return Ok(Done::Decided(Outcome::Cancelled));
     }
-    ctx.send(Event::Zhuimeng(report.clone()));
-    let (entries, pick) = match ctx.commands.recv() {
+    let official = match official_package(ctx, size)? {
+        Some(official) => official,
+        None => return Ok(Done::Decided(Outcome::Cancelled)),
+    };
+    let _ = kmsg(&format!("install: ZhuiMeng pack official={official}; partition choice allowed={official}"));
+    ctx.send(Event::Zhuimeng { report: report.clone(), official });
+    let (mut entries, mut pick) = match ctx.commands.recv() {
         Ok(Command::FlashBundle { entries, slots }) => (entries, slots),
         Ok(Command::Cancel) | Err(_) => return Ok(Done::Decided(Outcome::Cancelled)),
         Ok(other) => bail!("a ZhuiMeng pack waiting for its partitions was told {other:?}"),
     };
+    if !official {
+        entries = report.images.iter().chain(&report.logical).map(|image| image.entry.clone()).collect();
+        pick = BundleSlots::Current;
+        let _ = kmsg("install: non-official ZhuiMeng pack forced to all partitions on the current slot");
+    }
     ensure!(!entries.is_empty(), "no partition was chosen from the ZhuiMeng pack");
     let chosen: HashSet<&str> = entries.iter().map(String::as_str).collect();
     ensure!(chosen.len() == entries.len(), "a partition was chosen more than once");
