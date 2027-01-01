@@ -32,8 +32,8 @@ pub enum Package {
     System(skyward_systems::package::Contents),
     /// A zip of fastboot-style partition images, to flash some or all.
     Bundle(Bundle),
-    /// A ZhuiMeng image pack with a zstd-wrapped raw liblp super image,
-    /// recognised read-only.
+    /// A ZhuiMeng image pack with a zstd-wrapped raw liblp super image.
+    /// Its ordinary and logical partition images are all flashed directly.
     Zhuimeng(ZhuimengReport),
     Unknown,
 }

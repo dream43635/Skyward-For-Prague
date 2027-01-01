@@ -203,9 +203,6 @@ pub enum Event {
     /// The next image of a bundle is being prepared and written: its
     /// sequence number, the number of images picked, and its file name.
     BundleImage { index: usize, count: usize, name: String },
-    /// A ZhuiMeng image pack was read without writing anything. The page
-    /// only shows what was recognised; leaving it cancels the inspection.
-    Zhuimeng { report: ZhuimengReport, official: bool },
     /// A zip that installs itself by running the script inside it, held
     /// until [`Command::Install`]: a script may write over any partition,
     /// so it always waits.

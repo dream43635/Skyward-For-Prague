@@ -457,7 +457,7 @@ fn install<S>(ctx: &mut Context, mount: &Mount<S>, size: u64, file_name: Option<
         }))),
         Package::Image(image) => flash_image(ctx, &image, file_name),
         Package::Bundle(bundle) => flash_bundle(ctx, &bundle.images, size),
-        Package::Zhuimeng(report) => flash_zhuimeng(ctx, &report, size),
+        Package::Zhuimeng(report) => flash_zhuimeng(ctx, &report),
         Package::Script => run_script(ctx, size),
         Package::System(contents) => install_system(ctx, &contents),
         Package::Unknown => Ok(Done::Decided(Outcome::Refused(Refusal::Unknown))),
@@ -1199,12 +1199,12 @@ fn stream_bytes<R: Read, W: Write + ?Sized>(
     Ok(())
 }
 
-/// Flash the partitions picked from a ZhuiMeng image pack. Ordinary images
+/// Flash every partition image in a ZhuiMeng image pack. Ordinary images
 /// are unpacked from the zip one at a time; logical partitions are copied
 /// out of the zstd-wrapped raw liblp image at their linear extents without
 /// ever materialising the whole super. Root replacement images are not
-/// offered. All temporary files live on /data, not on the small /tmp tmpfs.
-fn flash_zhuimeng(ctx: &mut Context, report: &crate::ZhuimengReport, size: u64) -> Result<Done> {
+/// included. All temporary files live on /data, not on the small /tmp tmpfs.
+fn flash_zhuimeng(ctx: &mut Context, report: &crate::ZhuimengReport) -> Result<Done> {
     if let Some(refusal) = short_of_charge(ctx.origin)? {
         return Ok(Done::Decided(Outcome::Refused(refusal)));
     }
@@ -1215,25 +1215,13 @@ fn flash_zhuimeng(ctx: &mut Context, report: &crate::ZhuimengReport, size: u64) 
     if ctx.shared.cancelled() {
         return Ok(Done::Decided(Outcome::Cancelled));
     }
-    let official = match official_package(ctx, size)? {
-        Some(official) => official,
-        None => return Ok(Done::Decided(Outcome::Cancelled)),
-    };
-    let _ = kmsg(&format!("install: ZhuiMeng pack official={official}; partition choice allowed={official}"));
-    ctx.send(Event::Zhuimeng { report: report.clone(), official });
-    let (mut entries, mut pick) = match ctx.commands.recv() {
-        Ok(Command::FlashBundle { entries, slots }) => (entries, slots),
-        Ok(Command::Cancel) | Err(_) => return Ok(Done::Decided(Outcome::Cancelled)),
-        Ok(other) => bail!("a ZhuiMeng pack waiting for its partitions was told {other:?}"),
-    };
-    if !official {
-        entries = report.images.iter().chain(&report.logical).map(|image| image.entry.clone()).collect();
-        pick = BundleSlots::Current;
-        let _ = kmsg("install: non-official ZhuiMeng pack forced to all partitions on the current slot");
-    }
-    ensure!(!entries.is_empty(), "no partition was chosen from the ZhuiMeng pack");
+    let entries: Vec<String> =
+        report.images.iter().chain(&report.logical).map(|image| image.entry.clone()).collect();
+    let pick = BundleSlots::Current;
+    ensure!(!entries.is_empty(), "the ZhuiMeng pack has no partition images");
+    let _ = kmsg("install: ZhuiMeng pack starts with all partitions on the current slot");
     let chosen: HashSet<&str> = entries.iter().map(String::as_str).collect();
-    ensure!(chosen.len() == entries.len(), "a partition was chosen more than once");
+    ensure!(chosen.len() == entries.len(), "a ZhuiMeng pack lists the same partition more than once");
     for entry in &entries {
         ensure!(
             report.images.iter().any(|image| &image.entry == entry)
@@ -1245,6 +1233,9 @@ fn flash_zhuimeng(ctx: &mut Context, report: &crate::ZhuimengReport, size: u64) 
     let dir = PathBuf::from("/data/local/tmp").join(format!("skyward-zhuimeng-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).with_context(|| format!("make {}", dir.display()))?;
+    // Extraction starts before the first partition is written. Enter the
+    // progress page now so its Extracting stage is visible while it runs.
+    ctx.send(Event::BundleImage { index: 0, count: entries.len(), name: String::new() });
     let result = (|| -> Result<Vec<String>> {
         let mut archive = ZipArchive::new(File::open(fuse::PACKAGE).context("open the ZhuiMeng pack")?)
             .with_context(|| "read the ZhuiMeng pack as a zip")?;

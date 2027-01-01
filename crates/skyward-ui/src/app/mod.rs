@@ -28,7 +28,7 @@ use crate::widgets::{self, Bar, Bolt, Cap, Layer, WlanMark};
 use skyward_info::DeviceInfo;
 use skyward_install::{
     BundleImage, BundleSlots, Candidate as FlashCandidate, Event, ImageKind, Outcome, Place as FlashPlace, Reflash, Refusal, Stage,
-    Target as FlashTarget, ZhuimengReport,
+    Target as FlashTarget,
 };
 use skyward_net::download::{Failure, Progress};
 use skyward_net::github::{Build, Newest};
