@@ -15,8 +15,9 @@ use std::sync::Mutex;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Version of this port, shown in its own UI (About page, device info,
-/// settings) and compared with the releases of its own repository.
-/// Upstream's `VERSION` (0.6.1) stays as it is for MTP and diagnostics.
+/// settings), exported device reports and recovery logs, and compared with
+/// the releases of its own repository. Upstream's `VERSION` (0.6.1) stays as
+/// it is for MTP and upstream-facing diagnostics.
 /// Bump this and tag the release `v<PORT_VERSION without the v>` when a new
 /// build is published.
 pub const PORT_VERSION: &str = "v0.5.4";
@@ -259,7 +260,7 @@ impl DeviceInfo {
             ("bootloader", self.boot.unlocked.map(|unlocked| if unlocked { "unlocked" } else { "locked" }.to_string())),
             ("verified boot", self.boot.verified.clone()),
         ];
-        let mut text = format!("Skyward {VERSION}\n");
+        let mut text = format!("Skyward {PORT_VERSION}\n");
         for (name, value) in facts {
             if let Some(value) = value {
                 text.push_str(&format!("{name}: {value}\n"));
@@ -670,7 +671,7 @@ mod tests {
         let report = info.report(&props);
         let lines: Vec<&str> = report.lines().collect();
         assert_eq!(lines, [
-            &format!("Skyward {VERSION}"),
+            &format!("Skyward {PORT_VERSION}"),
             "model: Xiaomi 13 Ultra",
             "codename: ishtar",
             "cpu: 8 cores, up to 3187200 kHz",
