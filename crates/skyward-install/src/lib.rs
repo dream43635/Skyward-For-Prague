@@ -156,8 +156,9 @@ pub struct Options {
     /// This recovery goes back into the recovery partitions an install
     /// writes over.
     pub keep: bool,
-    /// A zip with an install script runs only if it was signed with one of
-    /// the keys the phone's updates are signed with.
+    /// Whether packages are checked for one of the keys the phone's updates
+    /// are signed with. When off, the signature check is skipped; payload
+    /// OTAs may still pick partitions, while image bundles are flashed whole.
     pub signed: bool,
 }
 

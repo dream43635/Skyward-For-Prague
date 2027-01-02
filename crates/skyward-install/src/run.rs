@@ -940,10 +940,21 @@ fn flash_target(
 /// written before the next is extracted, so the large images are never all
 /// on storage at once. Only a package chosen on the screen takes this path;
 /// sideload and a package the system asked for still use update_engine.
-/// Whether the package is signed with one of this phone's official update
-/// keys. Only official packages may pick partitions; others are forced to
-/// flash everything. `None` means the user stopped the check.
-fn official_package(ctx: &Context, size: u64) -> Result<Option<bool>> {
+/// Whether the package may pick partitions. With signature checking on,
+/// only packages signed with one of this phone's official update keys may;
+/// others are forced to flash everything. With the check turned off there
+/// is no signature check: a payload OTA may still pick its partitions,
+/// while an image bundle is always flashed whole. `None` means the user
+/// stopped the check.
+fn official_package(ctx: &Context, size: u64, payload: bool) -> Result<Option<bool>> {
+    if !ctx.options.signed {
+        let _ = kmsg(if payload {
+            "install: signature verification is off; payload OTA partition selection allowed"
+        } else {
+            "install: signature verification is off; image bundle will be flashed whole"
+        });
+        return Ok(Some(payload));
+    }
     Ok(match verify_signature(ctx, size)? {
         Verdict::Signed => Some(true),
         Verdict::Stopped => None,
@@ -969,11 +980,11 @@ fn flash_payload<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update, size: 
     // Check the signature before showing any partition choice. Only a
     // package signed with one of this phone's official update keys may pick
     // partitions; other payloads are flashed in full on the current slot.
-    let official = match official_package(ctx, size)? {
+    let official = match official_package(ctx, size, true)? {
         Some(official) => official,
         None => return Ok(Done::Decided(Outcome::Cancelled)),
     };
-    let _ = kmsg(&format!("install: payload official={official}; partition choice allowed={official}"));
+    let _ = kmsg(&format!("install: payload partition choice allowed={official}"));
     // Non-official payloads are often repacked with a layout or metadata that
     // `unpayload` cannot enumerate. When it cannot be determined, fall back to
     // applying the whole package with update_engine instead of failing here.
@@ -1096,11 +1107,11 @@ fn flash_bundle(ctx: &mut Context, images: &[crate::BundleImage], size: u64) -> 
     if let Some(refusal) = short_of_charge(ctx.origin)? {
         return Ok(Done::Decided(Outcome::Refused(refusal)));
     }
-    let official = match official_package(ctx, size)? {
+    let official = match official_package(ctx, size, false)? {
         Some(official) => official,
         None => return Ok(Done::Decided(Outcome::Cancelled)),
     };
-    let _ = kmsg(&format!("install: image bundle official={official}; image choice allowed={official}"));
+    let _ = kmsg(&format!("install: image bundle partition choice allowed={official}"));
     ctx.send(Event::Bundle { images: images.to_vec(), official });
     let (mut entries, mut pick) = match ctx.commands.recv() {
         Ok(Command::FlashBundle { entries, slots }) => (entries, slots),
