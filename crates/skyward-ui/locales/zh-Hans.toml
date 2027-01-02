@@ -1140,6 +1140,12 @@ tick = "选择"
 new_folder = "新建文件夹"
 new_folder_note = "名称不能包含\"/\"。点击「完成」新建文件夹。"
 new_file = "新建文件"
+sort_name_asc = "名称（A 到 Z）"
+sort_name_desc = "名称（Z 到 A）"
+sort_newest = "修改时间（新到旧）"
+sort_oldest = "修改时间（旧到新）"
+sort_largest = "大小（大到小）"
+sort_smallest = "大小（小到大）"
 new_file_note = "名称不能包含\"/\"。点击「完成」新建并打开文件。"
 
 [editor]

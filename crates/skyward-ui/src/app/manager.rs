@@ -11,6 +11,78 @@ pub const USB_DRIVE: &str = "/mnt/usb";
 pub const USB_DRIVE_UNREADABLE: Text = texts::usb_drive::UNREADABLE;
 pub const USB_DRIVE_WANTED: Text = texts::usb_drive::WANTED;
 
+/// How the file manager orders the folders and files of the folder it shows.
+/// Folders stay together above files in every order; a name is compared as
+/// the runtime compares it, ignoring case, and equal keys fall back to it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FileSort {
+    #[default]
+    NameAsc,
+    NameDesc,
+    NewestFirst,
+    OldestFirst,
+    LargestFirst,
+    SmallestFirst,
+}
+
+impl FileSort {
+    /// Every order the menu offers, from top to bottom.
+    pub const ALL: [FileSort; 6] = [
+        FileSort::NameAsc,
+        FileSort::NameDesc,
+        FileSort::NewestFirst,
+        FileSort::OldestFirst,
+        FileSort::LargestFirst,
+        FileSort::SmallestFirst,
+    ];
+
+    /// The order's name in the settings file.
+    pub const fn tag(self) -> &'static str {
+        match self {
+            FileSort::NameAsc => "name_asc",
+            FileSort::NameDesc => "name_desc",
+            FileSort::NewestFirst => "newest_first",
+            FileSort::OldestFirst => "oldest_first",
+            FileSort::LargestFirst => "largest_first",
+            FileSort::SmallestFirst => "smallest_first",
+        }
+    }
+
+    /// The order a settings file names; none for a name this version does
+    /// not know.
+    pub fn named(tag: &str) -> Option<FileSort> {
+        FileSort::ALL.into_iter().find(|order| order.tag() == tag)
+    }
+
+    /// Put `rows` in this order. Folders (and links to folders) keep their
+    /// place above files, and ties fall back to the name from A to Z, then
+    /// to the name as written, so the same entries always come out alike.
+    pub fn sort(self, rows: &mut [FileRow]) {
+        use std::cmp::Ordering;
+
+        fn folder(row: &FileRow) -> bool {
+            matches!(row.kind, FileKind::Folder { .. } | FileKind::Link { folder: true, .. })
+        }
+
+        let folded = |row: &FileRow| row.name.to_lowercase();
+        rows.sort_by(|a, b| {
+            let group = (!folder(a)).cmp(&(!folder(b)));
+            if group != Ordering::Equal {
+                return group;
+            }
+            let primary = match self {
+                FileSort::NameAsc => folded(a).cmp(&folded(b)),
+                FileSort::NameDesc => folded(b).cmp(&folded(a)),
+                FileSort::NewestFirst => b.modified.cmp(&a.modified),
+                FileSort::OldestFirst => a.modified.cmp(&b.modified),
+                FileSort::LargestFirst => b.size.cmp(&a.size),
+                FileSort::SmallestFirst => a.size.cmp(&b.size),
+            };
+            primary.then_with(|| folded(a).cmp(&folded(b))).then_with(|| a.name.cmp(&b.name))
+        });
+    }
+}
+
 /// Where a file to install is chosen from, and where backups go and are
 /// found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -417,6 +489,17 @@ impl App {
     /// The runtime listed a folder for the file manager at `listed`, in Unix
     /// seconds, or could not: it becomes the folder shown.
     pub fn set_files(&mut self, folder: String, files: Result<Vec<FileRow>, String>, listed: i64) {
+        // The runtime already lists folders first by name from A to Z.
+        // Every other order, and going back to that one after another, is
+        // put on here, before the folder comes to the page so its keys can
+        // find the entry they were on.
+        let order = self.state.file_sort;
+        let files = files.map(|mut entries| {
+            if order != FileSort::NameAsc {
+                order.sort(&mut entries);
+            }
+            entries
+        });
         self.show_folder(Screen::Files, folder, files, listed);
     }
 
@@ -814,7 +897,8 @@ mod tests {
         assert_eq!(fr.button.map(|b| b.1), Some(Action::TerminalHere));
         assert!(fr.dock.is_none() && fr.menu.is_none());
         assert!(tap(&mut app, &f, &i, Action::OpenFolderMenu).is_empty());
-        assert_eq!(offered(&mut app, &f, &i), [Action::TickEntries, Action::NewFolder, Action::NewFile]);
+        let expected: Vec<Action> = [Action::TickEntries, Action::NewFolder, Action::NewFile].into_iter().chain(FileSort::ALL.map(Action::SortFiles)).collect();
+        assert_eq!(offered(&mut app, &f, &i), expected);
         assert!(tap(&mut app, &f, &i, Action::TickEntries).is_empty());
         assert!(!app.state.folder_menu, "the list closes as its choice is taken");
         assert_eq!(ticked(&app), [""; 0], "none is ticked to begin with");
@@ -1333,5 +1417,70 @@ mod tests {
         assert_eq!(app.key(Key::Back, 6000), vec![Effect::ReadDir("/".into())]);
         app.set_files("/".into(), Ok(folders), LISTED);
         assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::OpenEntry(40))), "back up, the folder left is lit");
+    }
+
+    #[test]
+    fn every_order_keeps_folders_first_and_breaks_ties_the_same_way() {
+        let make = |name: &str, kind: FileKind, size: u64, modified: i64| {
+            let mut row = entry(name, kind);
+            row.size = size;
+            row.modified = modified;
+            row
+        };
+        let listed = vec![
+            make("zeta", folder(1), 10, 100),
+            make("Alpha", folder(2), 30, 400),
+            make("link", FileKind::Link { folder: true, target: "/elsewhere".into() }, 20, 200),
+            make("b.txt", FileKind::File, 10, 300),
+            make("A.txt", FileKind::File, 20, 300),
+            make("c.txt", FileKind::File, 10, 200),
+        ];
+        let names = |order: FileSort| {
+            let mut rows = listed.clone();
+            order.sort(&mut rows);
+            rows.into_iter().map(|row| row.name).collect::<Vec<_>>()
+        };
+        assert_eq!(names(FileSort::NameAsc), ["Alpha", "link", "zeta", "A.txt", "b.txt", "c.txt"], "folders and links to them come first, names ignore case");
+        assert_eq!(names(FileSort::NameDesc), ["zeta", "link", "Alpha", "c.txt", "b.txt", "A.txt"]);
+        assert_eq!(names(FileSort::NewestFirst), ["Alpha", "link", "zeta", "A.txt", "b.txt", "c.txt"], "newest first, equal times by name");
+        assert_eq!(names(FileSort::OldestFirst), ["zeta", "link", "Alpha", "c.txt", "A.txt", "b.txt"]);
+        assert_eq!(names(FileSort::LargestFirst), ["Alpha", "link", "zeta", "A.txt", "b.txt", "c.txt"], "largest first, equal sizes by name");
+        assert_eq!(names(FileSort::SmallestFirst), ["zeta", "link", "Alpha", "b.txt", "c.txt", "A.txt"]);
+    }
+
+    #[test]
+    fn choosing_an_order_reorders_at_once_and_every_folder_opens_in_it() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Files, W, H, PPD);
+        let mut rows = vec![entry("Sun", folder(1)), entry("Moon", folder(2)), entry("a.bin", FileKind::File), entry("B.bin", FileKind::File)];
+        for (row, (size, modified)) in rows.iter_mut().zip([(10, 100), (30, 300), (50, 200), (20, 400)]) {
+            row.size = size;
+            row.modified = modified;
+        }
+        let shown = |app: &App| app.state.files.entries.as_ref().expect("listed").iter().map(|row| row.name.clone()).collect::<Vec<_>>();
+        app.set_files("/sdcard".into(), Ok(rows), LISTED);
+        assert_eq!(shown(&app), ["Sun", "Moon", "a.bin", "B.bin"], "the first order leaves the runtime's listing alone");
+        tap(&mut app, &f, &i, Action::OpenFolderMenu);
+        assert!(tap(&mut app, &f, &i, Action::SortFiles(FileSort::LargestFirst)).is_empty());
+        assert_eq!(app.state.file_sort, FileSort::LargestFirst);
+        assert!(!app.state.folder_menu, "picking an order closes the list");
+        assert_eq!(shown(&app), ["Moon", "Sun", "a.bin", "B.bin"], "the folder shows in its new order without being read again");
+        tap(&mut app, &f, &i, Action::OpenFolderMenu);
+        tap(&mut app, &f, &i, Action::SortFiles(FileSort::OldestFirst));
+        assert_eq!(shown(&app), ["Sun", "Moon", "a.bin", "B.bin"], "another order takes over at once");
+
+        let older = |name: &str, kind: FileKind, modified: i64| {
+            let mut row = entry(name, kind);
+            row.modified = modified;
+            row
+        };
+        let next = vec![older("zeta", folder(1), 50), older("beta.txt", FileKind::File, 400), older("alpha", folder(2), 500)];
+        app.set_files("/sdcard/Download".into(), Ok(next.clone()), LISTED);
+        assert_eq!(shown(&app), ["zeta", "alpha", "beta.txt"], "the chosen order holds for folders opened later, with folders still first");
+        tap(&mut app, &f, &i, Action::OpenFolderMenu);
+        tap(&mut app, &f, &i, Action::SortFiles(FileSort::NameAsc));
+        assert_eq!(shown(&app), ["alpha", "zeta", "beta.txt"], "going back to A to Z puts the entries already listed in order");
+        app.set_files("/sdcard/Music".into(), Ok(next), LISTED);
+        assert_eq!(shown(&app), ["zeta", "beta.txt", "alpha"], "and the default again leaves the runtime's listing alone");
     }
 }

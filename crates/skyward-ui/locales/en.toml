@@ -1327,6 +1327,12 @@ new_folder = "New folder"
 # Under the field the new folder's name is typed in.
 new_folder_note = "A name can't hold “/”. Tap Done to make the folder."
 new_file = "New file"
+sort_name_asc = "Name (A to Z)"
+sort_name_desc = "Name (Z to A)"
+sort_newest = "Modified (newest first)"
+sort_oldest = "Modified (oldest first)"
+sort_largest = "Size (largest first)"
+sort_smallest = "Size (smallest first)"
 # Under the field the new file's name is typed in. Made, the file opens
 # in the text editor.
 new_file_note = "A name can't hold “/”. Tap Done to make the file and open it."

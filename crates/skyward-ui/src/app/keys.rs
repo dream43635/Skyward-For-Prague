@@ -810,11 +810,20 @@ mod tests {
         press(&mut app, Key::Power, 0);
         let choice = |action: Action| Some(Stop::Hit(action));
         assert_eq!(lit(&mut app, &f, &i), choice(Action::TickEntries));
-        for stop in [choice(Action::NewFolder), choice(Action::NewFile), Some(Stop::Back), choice(Action::TickEntries)] {
+        let sorts = FileSort::ALL.map(Action::SortFiles);
+        let down = [choice(Action::NewFolder), choice(Action::NewFile)]
+            .into_iter()
+            .chain(sorts.into_iter().map(choice))
+            .chain([Some(Stop::Back), choice(Action::TickEntries)]);
+        for stop in down {
             press(&mut app, Key::VolumeDown, 0);
             assert_eq!(lit(&mut app, &f, &i), stop, "down the list, to the `<`, and round");
         }
-        for stop in [Some(Stop::Back), choice(Action::NewFile), choice(Action::NewFolder)] {
+        let up = [Some(Stop::Back)]
+            .into_iter()
+            .chain(sorts.into_iter().rev().map(choice))
+            .chain([choice(Action::NewFile), choice(Action::NewFolder)]);
+        for stop in up {
             press(&mut app, Key::VolumeUp, 0);
             assert_eq!(lit(&mut app, &f, &i), stop, "and back up the same way");
         }

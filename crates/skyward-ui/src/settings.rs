@@ -5,7 +5,7 @@
 //! a time zone by its name in the tz database, a part or a place by its
 //! name, so a later version that lists them otherwise reads them the same.
 
-use crate::app::{Place, State, SystemZone, SCREEN_OFF, TIME_ZONES};
+use crate::app::{FileSort, Place, State, SystemZone, SCREEN_OFF, TIME_ZONES};
 use crate::Lang;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -72,6 +72,10 @@ pub struct Settings {
     pub file_transfer: bool,
     /// A computer connected over USB gets a root shell over adb.
     pub adb: bool,
+    /// How the file manager orders a folder, by name: name_asc, name_desc,
+    /// newest_first, oldest_first, largest_first or smallest_first.
+    #[serde(default)]
+    pub file_sort: String,
     /// The WLAN's switch is on, and the WLAN comes on again with the
     /// recovery.
     pub wlan: bool,
@@ -178,6 +182,7 @@ impl Settings {
             vibration: state.vibration,
             file_transfer: state.file_transfer,
             adb: state.adb,
+            file_sort: state.file_sort.tag().to_string(),
             wlan: state.wlan_on,
             keep_wlan: state.keep_wlan,
             wireless_adb: state.wireless_adb,
@@ -249,6 +254,9 @@ impl Settings {
         }
         state.file_transfer = self.file_transfer;
         state.adb = self.adb;
+        if let Some(order) = FileSort::named(&self.file_sort) {
+            state.file_sort = order;
+        }
         state.wlan_on = self.wlan;
         state.keep_wlan = self.keep_wlan;
         state.wireless_adb = self.wireless_adb;
@@ -400,6 +408,7 @@ mod tests {
             vibration: 0.4,
             file_transfer: false,
             adb: false,
+            file_sort: FileSort::SmallestFirst,
             wlan_on: true,
             check_signature: true,
             keep_recovery: false,
@@ -418,6 +427,7 @@ mod tests {
         assert_eq!((back.lang, back.screen_off, back.time_zone), (Lang::En, 6, zone("America/New_York")));
         assert!(!back.follow_system_zone && back.wlan_on);
         assert!(!back.adb && !back.file_transfer, "each of the port's switches off");
+        assert_eq!(back.file_sort, FileSort::SmallestFirst, "the file manager keeps its order");
         assert_eq!(back.system_zone, state.system_zone, "a zone of the system's that the pages do not list");
     }
 
@@ -436,6 +446,7 @@ mod tests {
         assert_eq!(json["logs"]["skipped"], serde_json::json!([]), "every log is exported at first");
         assert_eq!(json["wlan"], false, "the WLAN starts off");
         assert_eq!(json["spoken"], "zh-Hans");
+        assert_eq!(json["file_sort"], "name_asc", "folders start by name from A to Z");
         assert!(json.get("language").is_none(), "no language is chosen until one is");
         let never = Settings::of(&State { screen_off: SCREEN_OFF.len() - 1, ..State::default() });
         assert_eq!(never.screen_off, 0, "a screen that stays on");
@@ -494,6 +505,7 @@ mod tests {
             screen_off: 7,
             time_zone: "Mars/Olympus".into(),
             system_time_zone: Some("Mars/Olympus".into()),
+            file_sort: "sideways".into(),
             backup: Backup { parts: vec!["boot".into(), "photos".into()], to: "cloud".into(), ..Backup::default() },
             logs: Logs { skipped: vec!["recovery".into(), "tides".into()], to: "printer".into() },
             ..Settings::default()
@@ -504,6 +516,7 @@ mod tests {
         assert_eq!((state.brightness, state.vibration), (start.brightness, start.vibration));
         assert_eq!((state.screen_off, state.time_zone, state.backup_to, state.logs_to), (start.screen_off, start.time_zone, start.backup_to, start.logs_to));
         assert!(!state.language_chosen);
+        assert_eq!(state.file_sort, FileSort::NameAsc, "an order this version has not is ignored");
         assert_eq!(state.system_zone, None, "a zone the recovery carries no rules for");
         assert_eq!(state.backup, [true, false, false, false, false], "a part this version has not is left out");
         assert_eq!(state.logs, [false, true, true, true], "a log this version has not is not one to leave out");

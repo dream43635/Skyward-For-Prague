@@ -1162,6 +1162,12 @@ tick = "Selecionar"
 new_folder = "Nova pasta"
 new_folder_note = "O nome não pode conter “/”. Toque em “Concluir” para criar a pasta."
 new_file = "Novo arquivo"
+sort_name_asc = "Nome (A até Z)"
+sort_name_desc = "Nome (Z até A)"
+sort_newest = "Modificado (mais recente)"
+sort_oldest = "Modificado (mais antigo)"
+sort_largest = "Tamanho (maior primeiro)"
+sort_smallest = "Tamanho (menor primeiro)"
 new_file_note = "O nome não pode conter “/”. Toque em “Concluir” para criar o arquivo e abri-lo."
 
 [editor]

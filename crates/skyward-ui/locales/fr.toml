@@ -1162,6 +1162,12 @@ tick = "Sélectionner"
 new_folder = "Nouveau dossier"
 new_folder_note = "Un nom ne peut pas contenir «\u00A0/\u00A0». Appuyez sur «\u00A0Terminé\u00A0» pour créer le dossier."
 new_file = "Nouveau fichier"
+sort_name_asc = "Nom (A à Z)"
+sort_name_desc = "Nom (Z à A)"
+sort_newest = "Modifié (plus récent)"
+sort_oldest = "Modifié (plus ancien)"
+sort_largest = "Taille (plus grande)"
+sort_smallest = "Taille (plus petite)"
 new_file_note = "Un nom ne peut pas contenir « / ». Appuyez sur « Terminé » pour créer le fichier et l’ouvrir."
 
 [editor]

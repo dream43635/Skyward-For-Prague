@@ -302,6 +302,16 @@ impl App {
                 self.state.layer = Layer::Letters;
                 self.open(if action == Action::NewFolder { Screen::NewFolder } else { Screen::NewFile });
             }
+            Action::SortFiles(order) => {
+                self.close_menu();
+                if self.state.file_sort != order {
+                    self.state.file_sort = order;
+                    if let Ok(entries) = &mut self.state.files.entries {
+                        order.sort(entries);
+                    }
+                }
+                self.refresh();
+            }
             Action::TickEntry(i) => {
                 let name = self.state.files.entry(i).name.clone();
                 let ticked = self.state.ticked.as_mut().expect("an entry is ticked while the folder has its entries ticked");

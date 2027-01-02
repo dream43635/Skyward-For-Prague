@@ -1151,6 +1151,12 @@ tick = "Seç"
 new_folder = "Yeni klasör"
 new_folder_note = "Ad “/” içeremez. Klasörü oluşturmak için Bitti'ye dokunun."
 new_file = "Yeni dosya"
+sort_name_asc = "Ad (A'dan Z'ye)"
+sort_name_desc = "Ad (Z'den A'ya)"
+sort_newest = "Değiştirilme (yeni önce)"
+sort_oldest = "Değiştirilme (eski önce)"
+sort_largest = "Boyut (büyük önce)"
+sort_smallest = "Boyut (küçük önce)"
 new_file_note = "Ad “/” içeremez. Dosyayı oluşturup açmak için Bitti'ye dokunun."
 
 [editor]

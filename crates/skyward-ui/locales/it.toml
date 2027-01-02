@@ -1162,6 +1162,12 @@ tick = "Seleziona"
 new_folder = "Nuova cartella"
 new_folder_note = "Un nome non può contenere “/”. Tocca Fine per creare la cartella."
 new_file = "Nuovo file"
+sort_name_asc = "Nome (A a Z)"
+sort_name_desc = "Nome (Z a A)"
+sort_newest = "Modificato (più recente)"
+sort_oldest = "Modificato (più vecchio)"
+sort_largest = "Dimensione (più grande)"
+sort_smallest = "Dimensione (più piccola)"
 new_file_note = "Un nome non può contenere “/”. Tocca Fine per creare il file e aprirlo."
 
 [editor]

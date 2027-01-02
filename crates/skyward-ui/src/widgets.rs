@@ -1963,10 +1963,11 @@ const MENU_MIN_W: f32 = 168.0;
 /// A list of what can be done, open under the bar's round button at
 /// `place` as the stock one opens from a bar's button: a card as wide as
 /// its longest words take, its right edge at the page's margin, the choice
-/// `held` darkened while a finger holds it. Returns the card and its shadow
-/// on a canvas see-through round them, where that canvas's top-left corner
-/// goes on screen, and each choice's rect there.
-pub fn button_menu(t: &Theme, f: &Fonts, place: usize, names: &[&str], held: Option<usize>) -> (Canvas, (i32, i32), Vec<Rect>) {
+/// `chosen` in the accent with a tick, and the one `held` darkened while a
+/// finger holds it. Returns the card and its shadow on a canvas see-through
+/// round them, where that canvas's top-left corner goes on screen, and each
+/// choice's rect there.
+pub fn button_menu(t: &Theme, f: &Fonts, place: usize, names: &[&str], held: Option<usize>, chosen: Option<usize>) -> (Canvas, (i32, i32), Vec<Rect>) {
     let m = &t.m;
     let (_, cy, r) = button_disc(t, place);
     let measure = Canvas::new(0, 0);
@@ -1976,7 +1977,7 @@ pub fn button_menu(t: &Theme, f: &Fonts, place: usize, names: &[&str], held: Opt
     let (x, y) = ((m.w as f32 - m.margin - w).round(), (cy + r + m.dp(MENU_DROP)).round());
     let reach = (m.dp(CHOICES_SHADOW) * crate::canvas::SHADOW_REACH).ceil();
     let mut c = Canvas::new((w + reach * 2.0) as u32, (h + reach * 2.0) as u32);
-    let rects = choice_card(&mut c, t, f, Rect::new(reach, reach, w, h), names, None, held);
+    let rects = choice_card(&mut c, t, f, Rect::new(reach, reach, w, h), names, chosen, held);
     let (x0, y0) = (x - reach, y - reach);
     (c, (x0 as i32, y0 as i32), rects.into_iter().map(|at| Rect::new(at.x + x0, at.y + y0, at.w, at.h)).collect())
 }

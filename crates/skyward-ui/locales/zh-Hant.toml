@@ -1140,6 +1140,12 @@ tick = "選擇"
 new_folder = "新增資料夾"
 new_folder_note = "名稱不能包含「/」。點選「完成」新增資料夾。"
 new_file = "新增檔案"
+sort_name_asc = "名稱（A 到 Z）"
+sort_name_desc = "名稱（Z 到 A）"
+sort_newest = "修改時間（新到舊）"
+sort_oldest = "修改時間（舊到新）"
+sort_largest = "大小（大到小）"
+sort_smallest = "大小（小到大）"
 new_file_note = "名稱不能包含「/」。點選「完成」新增並開啟檔案。"
 
 [editor]

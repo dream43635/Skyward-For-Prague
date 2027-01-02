@@ -248,6 +248,8 @@ pub struct State {
     /// The list of what can be done in the folder shown is open under the
     /// round button that opens it.
     pub folder_menu: bool,
+    /// The order the file manager lists each folder in.
+    pub file_sort: FileSort,
     /// The entries picked to copy or move, while a folder for them is
     /// looked for.
     pub clip: Option<Clip>,
@@ -442,6 +444,7 @@ impl Default for State {
             ticked: None,
             choose_ticked: None,
             folder_menu: false,
+            file_sort: FileSort::NameAsc,
             clip: None,
             new_name: Line::default(),
             editor: None,
@@ -629,12 +632,15 @@ impl State {
 
     /// What the list open under the file manager's round button offers in
     /// the folder shown, from the top: having its entries ticked, where it
-    /// lists any and none is picked already, and making a folder or a file
-    /// in it.
+    /// lists any and none is picked already, making a folder or a file in
+    /// it, and the orders it can list them in.
     pub fn folder_menu_items(&self) -> Vec<Action> {
         let listed = self.files.entries.as_ref().is_ok_and(|entries| !entries.is_empty());
         let tick = (listed && self.clip.is_none()).then_some(Action::TickEntries);
-        tick.into_iter().chain([Action::NewFolder, Action::NewFile]).collect()
+        tick.into_iter()
+            .chain([Action::NewFolder, Action::NewFile])
+            .chain(FileSort::ALL.map(Action::SortFiles))
+            .collect()
     }
 
     /// What the list open under the editor's round button offers, from

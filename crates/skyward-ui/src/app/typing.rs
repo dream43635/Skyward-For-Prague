@@ -242,7 +242,7 @@ impl App {
         let mut held: Vec<Action> = typing.map(|hold| hold.action).collect();
         match self.drag {
             Drag::Press {
-                action: Some(choice @ (Action::PickSecurity(_) | Action::TickEntries | Action::NewFolder | Action::NewFile | Action::Edit(EditPart::Do(_)))),
+                action: Some(choice @ (Action::PickSecurity(_) | Action::TickEntries | Action::NewFolder | Action::NewFile | Action::SortFiles(_) | Action::Edit(EditPart::Do(_)))),
                 ..
             } => held.push(choice),
             Drag::Thumb { .. } => held.push(Action::Edit(EditPart::Thumb)),

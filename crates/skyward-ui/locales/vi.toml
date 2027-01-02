@@ -1151,6 +1151,12 @@ tick = "Chọn"
 new_folder = "Thư mục mới"
 new_folder_note = "Tên không được chứa “/”. Nhấn Xong để tạo thư mục."
 new_file = "Tệp mới"
+sort_name_asc = "Tên (A đến Z)"
+sort_name_desc = "Tên (Z đến A)"
+sort_newest = "Đã sửa (mới nhất trước)"
+sort_oldest = "Đã sửa (cũ nhất trước)"
+sort_largest = "Kích thước (lớn trước)"
+sort_smallest = "Kích thước (nhỏ trước)"
 new_file_note = "Tên không được chứa “/”. Nhấn Xong để tạo tệp và mở tệp."
 
 [editor]

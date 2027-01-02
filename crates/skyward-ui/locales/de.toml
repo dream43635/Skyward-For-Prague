@@ -1151,6 +1151,12 @@ tick = "Auswählen"
 new_folder = "Neuer Ordner"
 new_folder_note = "Ein Name darf kein „/“ enthalten. Tippe zum Erstellen auf „Fertig“."
 new_file = "Neue Datei"
+sort_name_asc = "Name (A bis Z)"
+sort_name_desc = "Name (Z bis A)"
+sort_newest = "Geändert (neueste zuerst)"
+sort_oldest = "Geändert (älteste zuerst)"
+sort_largest = "Größe (größte zuerst)"
+sort_smallest = "Größe (kleinste zuerst)"
 new_file_note = "Ein Name darf kein „/“ enthalten. Tippe zum Erstellen und Öffnen auf „Fertig“."
 
 [editor]

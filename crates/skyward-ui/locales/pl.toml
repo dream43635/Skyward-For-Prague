@@ -1173,6 +1173,12 @@ tick = "Wybierz"
 new_folder = "Nowy folder"
 new_folder_note = "Nazwa nie może zawierać „/”. Kliknij „Gotowe”, aby utworzyć folder."
 new_file = "Nowy plik"
+sort_name_asc = "Nazwa (A do Z)"
+sort_name_desc = "Nazwa (Z do A)"
+sort_newest = "Zmieniono (najnowsze)"
+sort_oldest = "Zmieniono (najstarsze)"
+sort_largest = "Rozmiar (od największego)"
+sort_smallest = "Rozmiar (od najmniejszego)"
 new_file_note = "Nazwa nie może zawierać „/”. Kliknij „Gotowe”, aby utworzyć i otworzyć plik."
 
 [editor]

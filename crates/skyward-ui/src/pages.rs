@@ -1,6 +1,6 @@
 use crate::app::{
     Action, AppRow, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
-    FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keep, Keys, LeftOut, LeftOutWhy, Log,
+    FileOp, FileSort, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keep, Keys, LeftOut, LeftOutWhy, Log,
     Menu, Missing, Part, Pick, Place, Region, Rows,
     Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, slider_place, starting,
@@ -512,11 +512,7 @@ pub fn tools(cx: &Ctx) -> Frame {
         Row::new(l.among("时钟", "時鐘", "Clock")).icon(PURPLE, Icon::ClockInvert),
         Row::new(l.among("手电筒", "手電筒", "Flashlight"))
             .icon(GREEN, Icon::Flashlight)
-            .trail(Trail::Value(if cx.state.torch_on {
-                l.among("开", "開", "On")
-            } else {
-                l.among("关", "關", "Off")
-            })),
+            .trail(Trail::Switch(cx.state.torch_on)),
         Row::new(l.among("模块管理", "模組管理", "Modules")).icon(PURPLE, Icon::Gear),
         Row::new(l.among("应用管理", "應用管理", "Apps")).icon(BLUE, Icon::Layers),
         Row::new("AERA · K90 Max").icon(ORANGE, Icon::Battery),
@@ -650,15 +646,12 @@ pub fn k90(cx: &Ctx) -> Frame {
         let rows = [
             Row::new(l.among("性能模式", "效能模式", "Performance mode")).subtitle(perf_sub).trail(Trail::Switch(perf)),
             Row::new(l.among("刷新硬件读数", "重新整理硬體讀數", "Refresh hardware readings")).trail(Trail::Arrow),
-            Row::new(l.among("手电筒", "手電筒", "Flashlight"))
-                .subtitle(l.among("K90 三摄闪光灯（接工具页同一开关）", "K90 三鏡閃光燈（與工具頁同一開關）", "K90 triple flash (same switch as Tools)"))
-                .trail(Trail::Switch(s.torch_on)),
             Row::new(l.among("触觉反馈测试", "觸覺回饋測試", "Haptic feedback test"))
                 .subtitle(l.among("播放一次短促的震动反馈", "播放一次短促的震動回饋", "Play one short vibration pulse"))
                 .trail(Trail::Arrow),
         ];
         let list = widgets::list(&mut c, t, f, y, &rows);
-        out.extend(hits(&list.rows, &[Action::K90Performance, Action::K90Refresh, Action::Torch, Action::K90Haptic]));
+        out.extend(hits(&list.rows, &[Action::K90Performance, Action::K90Refresh, Action::K90Haptic]));
         y = list.bottom;
     } else {
         y = widgets::section_first(&mut c, t, f, y + t.m.card_gap, l.among("插件", "外掛", "Plugin"));
@@ -4491,11 +4484,20 @@ pub fn folder_menu(t: &Theme, f: &Fonts, s: &State) -> Menu {
             Action::TickEntries => l.pick(texts::files::TICK),
             Action::NewFolder => l.pick(texts::files::NEW_FOLDER),
             Action::NewFile => l.pick(texts::files::NEW_FILE),
+            Action::SortFiles(order) => l.pick(match order {
+                FileSort::NameAsc => texts::files::SORT_NAME_ASC,
+                FileSort::NameDesc => texts::files::SORT_NAME_DESC,
+                FileSort::NewestFirst => texts::files::SORT_NEWEST,
+                FileSort::OldestFirst => texts::files::SORT_OLDEST,
+                FileSort::LargestFirst => texts::files::SORT_LARGEST,
+                FileSort::SmallestFirst => texts::files::SORT_SMALLEST,
+            }),
             other => unreachable!("{other:?} is not in the folder's list"),
         })
         .collect();
     let held = items.iter().position(|item| s.held.contains(item));
-    let (canvas, at, rects) = widgets::button_menu(t, f, 1, &names, held);
+    let chosen = items.iter().position(|item| matches!(item, Action::SortFiles(order) if *order == s.file_sort));
+    let (canvas, at, rects) = widgets::button_menu(t, f, 1, &names, held, chosen);
     Menu { canvas, at, hits: hits(&rects, &items) }
 }
 
@@ -4712,7 +4714,7 @@ pub fn editor_menu(t: &Theme, f: &Fonts, s: &State) -> Menu {
         })
         .collect();
     let held = items.iter().position(|item| s.held.contains(item));
-    let (canvas, at, rects) = widgets::button_menu(t, f, 0, &names, held);
+    let (canvas, at, rects) = widgets::button_menu(t, f, 0, &names, held, None);
     Menu { canvas, at, hits: hits(&rects, &items) }
 }
 

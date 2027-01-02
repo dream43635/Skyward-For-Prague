@@ -476,6 +476,8 @@ pub enum Action {
     NewFolder,
     /// Open the page a file to make in the folder shown is named on.
     NewFile,
+    /// Order the folder the file manager shows this way from now on.
+    SortFiles(FileSort),
     /// Tick the entry at this place in the folder, or take its tick away.
     TickEntry(usize),
     /// Tick every entry of the folder, or none once all are.

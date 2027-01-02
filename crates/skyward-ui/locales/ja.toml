@@ -1140,6 +1140,12 @@ tick = "選択"
 new_folder = "新しいフォルダ"
 new_folder_note = "名前に「/」は使えません。「完了」をタップして作成します。"
 new_file = "新しいファイル"
+sort_name_asc = "名前（A から Z）"
+sort_name_desc = "名前（Z から A）"
+sort_newest = "更新日時（新しい順）"
+sort_oldest = "更新日時（古い順）"
+sort_largest = "サイズ（大きい順）"
+sort_smallest = "サイズ（小さい順）"
 new_file_note = "名前に「/」は使えません。「完了」をタップして作成し、開きます。"
 
 [editor]
