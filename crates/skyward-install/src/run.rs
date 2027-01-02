@@ -443,9 +443,9 @@ fn install<S>(ctx: &mut Context, mount: &Mount<S>, size: u64, file_name: Option<
     let package = package::identify(BufReader::with_capacity(1 << 16, file))?;
     let _ = kmsg(&format!("install: {}", describe(&package)));
     match package {
-        // A package chosen on the screen is flashed partition by partition,
-        // with the ones the user picked. One the system asked for, and a
-        // sideload, still go through the official update engine.
+        // Payload updates chosen on the screen first check the signature.
+        // Official ones may pick partitions; other payloads are flashed in
+        // full on the current slot.
         Package::Update(update) if matches!(ctx.origin, Origin::File) => flash_payload(ctx, mount, &update, size),
         Package::Update(update) => update_system(ctx, mount, &update),
         // The system asks for packages that install themselves, as Android's
@@ -966,10 +966,17 @@ fn flash_payload<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update, size: 
     if ctx.shared.cancelled() {
         return Ok(Done::Decided(Outcome::Cancelled));
     }
+    // Check the signature before showing any partition choice. Only a
+    // package signed with one of this phone's official update keys may pick
+    // partitions; other payloads are flashed in full on the current slot.
+    let official = match official_package(ctx, size)? {
+        Some(official) => official,
+        None => return Ok(Done::Decided(Outcome::Cancelled)),
+    };
+    let _ = kmsg(&format!("install: payload official={official}; partition choice allowed={official}"));
     // Non-official payloads are often repacked with a layout or metadata that
-    // `unpayload` cannot enumerate. Partition selection is only a convenience:
-    // when it cannot be determined, fall back to applying the whole package
-    // with update_engine, as an ordinary OTA, instead of failing here.
+    // `unpayload` cannot enumerate. When it cannot be determined, fall back to
+    // applying the whole package with update_engine instead of failing here.
     let payload = match unpayload::Payload::open(fuse::PACKAGE) {
         Ok(payload) => payload,
         Err(error) => {
@@ -996,11 +1003,6 @@ fn flash_payload<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update, size: 
             return update_system(ctx, mount, update);
         }
     };
-    let official = match official_package(ctx, size)? {
-        Some(official) => official,
-        None => return Ok(Done::Decided(Outcome::Cancelled)),
-    };
-    let _ = kmsg(&format!("install: payload official={official}; partition choice allowed={official}"));
     ctx.send(Event::Payload { images: images.clone(), official });
     let (mut entries, mut pick) = match ctx.commands.recv() {
         Ok(Command::FlashBundle { entries, slots }) => (entries, slots),
@@ -1008,6 +1010,8 @@ fn flash_payload<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update, size: 
         Ok(other) => bail!("a payload waiting for its partitions was told {other:?}"),
     };
     if !official {
+        // Non-official payloads never get a partition choice: always flash
+        // every partition in the payload, on the current slot.
         entries = images.iter().map(|image| image.entry.clone()).collect();
         pick = BundleSlots::Current;
         let _ = kmsg("install: non-official payload forced to all partitions on the current slot");
