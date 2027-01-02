@@ -172,6 +172,8 @@ pub enum Screen {
     /// started.
     PartWork,
     Language,
+    /// The accent colour: presets and its red, green and blue channels.
+    ThemeColor,
     /// Whether the clock keeps the installed system's time zone, and the
     /// parts of the world to choose one from.
     TimeZone,
@@ -311,6 +313,11 @@ pub enum Action {
     OpenData,
     Back,
     Theme { dark: bool },
+    /// Use this accent colour, or the stock blue when none is given.
+    Accent(Option<Rgba>),
+    /// The colour wheel: a finger on its hue ring or its tone square sets
+    /// the accent from where it lies.
+    Palette,
     Toggle(Switch),
     RebootTarget(usize),
     /// Choose or leave out what the wipe page erases.
@@ -871,6 +878,10 @@ enum Drag {
     /// threshold, lifting goes back.
     Edge { start: f32, from_left: bool, armed: bool, x: f32, cy: f32 },
     Slider(Slider, Rect),
+    /// A finger moving over the colour wheel, on its hue ring or its tone
+    /// square. `hue` is kept in turns while the tone square is dragged so
+    /// passing through a grey does not lose which hue it is editing.
+    Palette { part: PalettePart, rect: Rect, hue: f32 },
     Confirm { which: Confirm, track: Rect, grab: f32 },
     /// Scrolling a terminal's screen back through what the shell wrote, or
     /// the editor's text, `carry` being the part of a row not yet scrolled.
@@ -1766,11 +1777,12 @@ impl App {
 
     pub fn theme(&self) -> Theme {
         let w = self.pane_w();
-        if self.state.dark {
+        let theme = if self.state.dark {
             Theme::dark(w, self.h, self.px_per_dp)
         } else {
             Theme::light(w, self.h, self.px_per_dp)
-        }
+        };
+        theme.with_accent(self.state.accent)
     }
 
     pub fn screen(&self) -> Screen {

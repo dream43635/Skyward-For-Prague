@@ -124,10 +124,13 @@ impl App {
                 self.adjusting.toggle();
                 if self.adjusting {
                     let said = match which {
-                        Slider::Brightness => texts::toast::BRIGHTNESS_KEYS,
-                        Slider::Vibration => texts::toast::VIBRATION_KEYS,
+                        Slider::Brightness => Some(texts::toast::BRIGHTNESS_KEYS),
+                        Slider::Vibration => Some(texts::toast::VIBRATION_KEYS),
+                        Slider::AccentRed | Slider::AccentGreen | Slider::AccentBlue => None,
                     };
-                    self.say(l.pick(said), now);
+                    if let Some(said) = said {
+                        self.say(l.pick(said), now);
+                    }
                 }
                 Vec::new()
             }

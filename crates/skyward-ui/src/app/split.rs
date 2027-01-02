@@ -39,6 +39,7 @@ pub(super) fn sidebar_section(screen: Screen, of_restore: bool) -> Option<Screen
         Screen::Settings
         | Screen::ScreenOff
         | Screen::Language
+        | Screen::ThemeColor
         | Screen::TimeZone
         | Screen::TimeZones(_)
         | Screen::SkywardUpdate => Some(Screen::Settings),
@@ -248,20 +249,22 @@ impl App {
     /// Theme formatted for the left navigation sidebar width.
     pub(super) fn sidebar_theme(&self) -> Theme {
         let sw = self.split.as_ref().map_or(self.w, |sp| sp.sidebar_w);
-        if self.state.dark {
+        let theme = if self.state.dark {
             Theme::dark(sw, self.h, self.px_per_dp)
         } else {
             Theme::light(sw, self.h, self.px_per_dp)
-        }
+        };
+        theme.with_accent(self.state.accent)
     }
 
     /// Theme formatted for the full display width (status bar, toast, charging).
     pub(super) fn full_theme(&self) -> Theme {
-        if self.state.dark {
+        let theme = if self.state.dark {
             Theme::dark(self.w, self.h, self.px_per_dp)
         } else {
             Theme::light(self.w, self.h, self.px_per_dp)
-        }
+        };
+        theme.with_accent(self.state.accent)
     }
 
     /// Which home sidebar item corresponds to the currently active detail tree.

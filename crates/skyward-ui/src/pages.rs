@@ -107,6 +107,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Filesystem => filesystem(cx),
         Screen::PartWork => part_work(cx),
         Screen::Language => language(cx),
+        Screen::ThemeColor => theme_color(cx),
         Screen::TimeZone => time_zone(cx),
         Screen::TimeZones(region) => time_zones(cx, region),
         Screen::Logs => logs(cx),
@@ -404,13 +405,18 @@ pub fn settings(cx: &Ctx) -> Frame {
     y = widgets::section(&mut c, t, f, vibration.bottom, l.among("外观", "外觀", "Appearance"));
     let default_picture = l.among("默认背景", "預設背景", "Default backdrop");
     let shown_picture = s.background_name.as_deref().unwrap_or(default_picture);
+    let accent_name = s.accent.map(|color| color.hex()).unwrap_or_else(|| l.among("默认蓝", "預設藍", "Default blue").to_string());
     let mut look_rows = vec![
+        Row::new(l.among("主题色", "主題色", "Accent colour"))
+            .icon(PURPLE, Icon::More)
+            .subtitle(l.among("自定义按钮、开关和进度的强调色", "自訂按鈕、開關和進度的強調色", "Customise the colour of buttons, switches and progress"))
+            .trail(Trail::Value(&accent_name)),
         Row::new(l.among("自定义背景", "自訂背景", "Custom backdrop"))
             .icon(BLUE, Icon::Phone)
             .subtitle(l.among("从文件管理选择 PNG、JPG、WebP 等图片", "從檔案管理選擇 PNG、JPG、WebP 等圖片", "Choose a PNG, JPG, WebP or other picture in Files"))
             .trail(Trail::Value(shown_picture)),
     ];
-    let mut look_acts = vec![Action::Open(Screen::Files)];
+    let mut look_acts = vec![Action::Open(Screen::ThemeColor), Action::Open(Screen::Files)];
     if s.background_name.is_some() {
         look_rows.push(Row::new(l.among("清除背景", "清除背景", "Clear backdrop")).tint(t.pal.danger));
         look_acts.push(Action::ClearBackground);
@@ -497,6 +503,169 @@ pub fn screen_off(cx: &Ctx) -> Frame {
         widgets::footnote(&mut c, t, f, y, l.pick(texts::screen_off::STAYS_ON));
     }
     Frame::new(t, c, hits(&times.rows, &picks), l.pick(texts::page::SCREEN_TIMEOUT), top)
+}
+
+/// The accent colours offered as presets. The first is the stock blue; the
+/// bright warm and cool colours take dark ink wherever they are filled.
+const ACCENT_PRESETS: [Rgba; 8] = [
+    Rgba::rgb(84, 136, 248),
+    Rgba::rgb(255, 107, 157),
+    Rgba::rgb(255, 138, 61),
+    Rgba::rgb(255, 200, 61),
+    Rgba::rgb(52, 199, 89),
+    Rgba::rgb(44, 201, 196),
+    Rgba::rgb(124, 92, 255),
+    Rgba::rgb(224, 72, 122),
+];
+
+/// Where the hue ring and tone square of an accent colour wheel lie inside
+/// `rect`. The ring chooses hue; the square inside it chooses saturation
+/// across and brightness from top to bottom.
+#[derive(Clone, Copy)]
+pub(crate) struct PaletteLayout {
+    pub cx: f32,
+    pub cy: f32,
+    pub radius: f32,
+    pub inner: f32,
+    pub half: f32,
+}
+
+pub(crate) fn palette_layout(t: &Theme, rect: Rect) -> PaletteLayout {
+    let radius = t.m.dp(106.0);
+    let inner = radius - t.m.dp(23.0);
+    let half = (inner - t.m.dp(8.0)) / std::f32::consts::SQRT_2;
+    PaletteLayout { cx: rect.x + rect.w * 0.5, cy: rect.y + rect.h * 0.5, radius, inner, half }
+}
+
+/// Paint the colour wheel and the marks showing the colour in use. Colours
+/// are worked out per pixel: the ring sweeps all hues at full saturation
+/// and brightness, and the inscribed square fades from white through the
+/// chosen hue to black.
+fn draw_palette(c: &mut Canvas, t: &Theme, rect: Rect, accent: Rgba) {
+    let g = palette_layout(t, rect);
+    let tau = std::f32::consts::TAU;
+    let (hue, saturation, value) = accent.hsv();
+    let held = c.held();
+    let cols = c.cols();
+    let (x_lo, x_hi) = ((g.cx - g.radius - 1.0).floor().max(cols.start as f32) as i32, (g.cx + g.radius + 1.0).ceil().min(cols.end as f32) as i32);
+    let (y_lo, y_hi) = ((g.cy - g.radius - 1.0).floor().max(held.start as f32) as i32, (g.cy + g.radius + 1.0).ceil().min(held.end as f32) as i32);
+    for py in y_lo..y_hi {
+        let dy = py as f32 + 0.5 - g.cy;
+        for px in x_lo..x_hi {
+            let dx = px as f32 + 0.5 - g.cx;
+            let distance = (dx * dx + dy * dy).sqrt();
+            if distance >= g.radius {
+                continue;
+            }
+            if distance >= g.inner {
+                let cover = (g.radius - distance).clamp(0.0, 1.0).min((distance - g.inner).clamp(0.0, 1.0));
+                if cover > 0.0 {
+                    let hue = dy.atan2(dx).rem_euclid(tau) / tau;
+                    c.blend(px, py, Rgba::from_hsv(hue, 1.0, 1.0), cover);
+                }
+            } else if dx.abs() < g.half + 0.5 && dy.abs() < g.half + 0.5 {
+                let cover = (g.half - dx.abs() + 0.5).clamp(0.0, 1.0).min((g.half - dy.abs() + 0.5).clamp(0.0, 1.0));
+                if cover > 0.0 {
+                    let saturation = ((dx / g.half + 1.0) * 0.5).clamp(0.0, 1.0);
+                    let value = (1.0 - (dy / g.half + 1.0) * 0.5).clamp(0.0, 1.0);
+                    c.blend(px, py, Rgba::from_hsv(hue, saturation, value), cover);
+                }
+            }
+        }
+    }
+
+    let angle = hue * tau;
+    let (ux, uy) = (angle.cos(), angle.sin());
+    let (mx, my) = (g.cx + ux * (g.radius + g.inner) * 0.5, g.cy + uy * (g.radius + g.inner) * 0.5);
+    c.fill_circle(mx, my, t.m.dp(10.2), t.pal.card);
+    c.stroke_circle(mx, my, t.m.dp(9.0), t.m.dp(1.8), t.pal.text);
+    c.fill_circle(mx, my, t.m.dp(5.8), Rgba::from_hsv(hue, 1.0, 1.0));
+
+    let (tx, ty) = (g.cx + (saturation * 2.0 - 1.0) * g.half, g.cy + ((1.0 - value) * 2.0 - 1.0) * g.half);
+    c.fill_circle(tx, ty, t.m.dp(10.2), t.pal.card);
+    c.stroke_circle(tx, ty, t.m.dp(9.0), t.m.dp(1.8), t.pal.text);
+    c.fill_circle(tx, ty, t.m.dp(5.8), accent);
+}
+
+/// The accent colour page: preset swatches, the stock colour again, a
+/// colour wheel for any hue and tone, and independent red, green and blue
+/// sliders that start from whichever colour is in use now. Every change
+/// applies to the whole interface at once.
+pub fn theme_color(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let accent = t.pal.accent;
+    let y = widgets::section(&mut c, t, f, top + t.m.dp(8.9), l.among("预设颜色", "預設顏色", "Presets"));
+    let names = [
+        l.among("晴空蓝", "晴空藍", "Sky"),
+        l.among("樱花粉", "櫻花粉", "Sakura"),
+        l.among("珊瑚橙", "珊瑚橙", "Coral"),
+        l.among("琥珀黄", "琥珀黃", "Amber"),
+        l.among("青柠绿", "青檸綠", "Lime"),
+        l.among("薄荷青", "薄荷青", "Mint"),
+        l.among("星云紫", "星雲紫", "Nebula"),
+        l.among("玫瑰红", "玫瑰紅", "Rose"),
+    ];
+    let (x0, x1) = (t.m.margin, t.m.w as f32 - t.m.margin);
+    let pad = t.m.dp(12.0);
+    let cell = (x1 - x0 - pad * 2.0) / 4.0;
+    let row_h = t.m.dp(80.0);
+    let card_h = t.m.dp(164.0);
+    c.fill_round_rect(x0, y, x1 - x0, card_h, t.m.card_radius, t.pal.card);
+    for (k, color) in ACCENT_PRESETS.iter().enumerate() {
+        let (col, row) = (k % 4, k / 4);
+        let cx0 = x0 + pad + cell * (col as f32 + 0.5);
+        let cy0 = y + t.m.dp(29.0) + row_h * row as f32;
+        let active = s.accent == Some(*color);
+        c.fill_circle(cx0, cy0, t.m.dp(19.0), *color);
+        if active {
+            c.stroke_circle(cx0, cy0, t.m.dp(23.0), t.m.dp(2.0), t.pal.text);
+            let ink = color.readable_ink();
+            let d = t.m.dp(7.5);
+            c.line(cx0 - d * 0.8, cy0 + d * 0.05, cx0 - d * 0.15, cy0 + d * 0.65, t.m.dp(2.6), ink);
+            c.line(cx0 - d * 0.15, cy0 + d * 0.65, cx0 + d * 0.85, cy0 - d * 0.55, t.m.dp(2.6), ink);
+        } else {
+            c.stroke_circle(cx0, cy0, t.m.dp(21.0), t.m.dp(1.0), t.pal.chevron);
+        }
+        c.text_center(&f.body, names[k], cx0, cy0 + t.m.dp(32.0), t.m.sub_px, t.pal.text);
+        out.push(Hit { rect: Rect::new(x0 + pad + cell * col as f32, y + row_h * row as f32, cell, row_h), action: Action::Accent(Some(*color)) });
+    }
+    let reset = widgets::list(&mut c, t, f, y + card_h + t.m.card_gap, &[
+        Row::new(l.among("恢复默认蓝", "還原預設藍", "Restore the default blue"))
+            .icon(BLUE, Icon::Restore)
+            .subtitle(l.among("浅色模式用 #4A80F7，深色模式用 #5488F8", "淺色模式用 #4A80F7，深色模式用 #5488F8", "Light mode uses #4A80F7, dark mode #5488F8"))
+            .trail(Trail::Check(s.accent.is_none())),
+    ]);
+    out.extend(hits(&reset.rows, &[Action::Accent(None)]));
+    let y = widgets::section(&mut c, t, f, reset.bottom + t.m.card_gap, l.among("调色盘", "調色盤", "Colour wheel"));
+    let wheel_h = t.m.dp(244.0);
+    let wheel = Rect::new(x0, y, x1 - x0, wheel_h);
+    c.fill_round_rect(wheel.x, wheel.y, wheel.w, wheel.h, t.m.card_radius, t.pal.card);
+    draw_palette(&mut c, t, wheel, accent);
+    out.push(Hit { rect: wheel, action: Action::Palette });
+    let y = widgets::section(&mut c, t, f, y + wheel_h + t.m.card_gap, l.among("自定义 RGB", "自訂 RGB", "Custom RGB"));
+    let mut y = y;
+    let channels = [
+        (Slider::AccentRed, l.among("红色", "紅色", "Red"), accent.r),
+        (Slider::AccentGreen, l.among("绿色", "綠色", "Green"), accent.g),
+        (Slider::AccentBlue, l.among("蓝色", "藍色", "Blue"), accent.b),
+    ];
+    for (which, name, value) in channels {
+        let label = format!("{name}  {value}");
+        let block = widgets::slider_card(&mut c, t, f, y, Caption::Accent, &label, value as f32 / 255.0, None);
+        out.push(Hit { rect: block.track, action: Action::Slider(which) });
+        y = block.bottom + t.m.card_gap;
+    }
+    let note = format!(
+        "{} {} · {}",
+        l.among("当前强调色", "目前強調色", "Current accent"),
+        accent.hex(),
+        l.among("修改会立即保存，并应用到按钮、开关、收起条和进度", "修改會立即儲存，並套用到按鈕、開關、收起條和進度", "Changes save at once and apply to buttons, switches, pulls and progress")
+    );
+    let bottom = widgets::footnote(&mut c, t, f, y, &note);
+    Frame::new(t, fit(c, t, bottom), out, l.among("主题色", "主題色", "Accent colour"), top)
 }
 
 /// Everyday tools on one page: the file manager, the calculator, the clock

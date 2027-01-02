@@ -1,4 +1,4 @@
-use crate::color::{over, Rgba};
+use crate::color::{mix, over, Rgba};
 use crate::glow::{self, Glow};
 
 #[derive(Clone, Copy)]
@@ -11,6 +11,8 @@ pub struct Palette {
     pub section: Rgba,
     pub chevron: Rgba,
     pub accent: Rgba,
+    /// Text and glyphs drawn on top of a filled accent background.
+    pub on_accent: Rgba,
     pub track: Rgba,
     pub switch_off: Rgba,
     pub search: Rgba,
@@ -192,6 +194,19 @@ impl Theme {
         t.hero.card = over(self.pal.row_press, self.hero.card);
         t
     }
+
+    /// This theme with the user's accent colour, where one is chosen. The
+    /// pale accent tint used by badges follows the accent; otherwise both
+    /// stock themes stay exactly as sampled.
+    pub fn with_accent(mut self, accent: Option<Rgba>) -> Self {
+        if let Some(accent) = accent {
+            let accent = Rgba::rgb(accent.r, accent.g, accent.b);
+            self.pal.on_accent = accent.readable_ink();
+            self.pal.badge = mix(self.pal.card, accent, if self.dark { 0.16 } else { 0.10 });
+            self.pal.accent = accent;
+        }
+        self
+    }
 }
 
 fn metrics(w: u32, h: u32, px_per_dp: f32) -> Metrics {
@@ -274,6 +289,7 @@ const LIGHT: Palette = Palette {
     section: Rgba::rgb(143, 156, 174),
     chevron: Rgba::rgb(178, 178, 178),
     accent: Rgba::rgb(74, 128, 247),
+    on_accent: Rgba::rgb(255, 255, 255),
     track: Rgba::rgb(240, 240, 240),
     switch_off: Rgba::rgb(229, 229, 229),
     search: Rgba::rgb(229, 229, 229),
@@ -322,6 +338,7 @@ const DARK: Palette = Palette {
     section: Rgba::rgb(107, 113, 134),
     chevron: Rgba::rgb(77, 77, 77),
     accent: Rgba::rgb(84, 136, 248),
+    on_accent: Rgba::rgb(255, 255, 255),
     track: Rgba::rgb(46, 46, 46),
     switch_off: Rgba::rgb(58, 58, 58),
     search: Rgba::rgb(28, 28, 28),

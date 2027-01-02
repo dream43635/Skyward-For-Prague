@@ -44,6 +44,9 @@ pub struct Settings {
     /// names none, as fastboot's does.
     pub spoken: Option<String>,
     pub dark: bool,
+    /// The user's accent colour as `#RRGGBB`; none keeps the stock blue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
     /// The file name of the chosen backdrop; none for the plain colours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
@@ -171,6 +174,7 @@ impl Settings {
             language: state.language_chosen.then(|| state.lang.tag().to_string()),
             spoken: Some(state.lang.tag().to_string()),
             dark: state.dark,
+            accent: state.accent.map(|color| color.hex()),
             background: state.background_name.clone(),
             splash: state.splash_name.clone(),
             brightness: state.brightness,
@@ -233,6 +237,7 @@ impl Settings {
             state.language_chosen = true;
         }
         state.dark = self.dark;
+        state.accent = self.accent.as_deref().and_then(crate::color::Rgba::from_hex);
         state.background_name = self.background.as_deref().filter(|name| !name.is_empty()).map(str::to_string);
         state.splash_name = self.splash.as_deref().filter(|name| !name.is_empty()).map(str::to_string);
         if (0.0..=1.0).contains(&self.brightness) {

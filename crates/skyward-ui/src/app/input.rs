@@ -244,6 +244,13 @@ impl App {
                         self.set_slider(&t, which, track, x);
                         Drag::Slider(which, track)
                     }
+                    Some((Action::Palette, rect)) => match self.palette_part(&t, rect, x, y + scroll) {
+                        Some(part) => {
+                            let hue = self.set_palette(&t, rect, part, t.pal.accent.hsv().0, x, y + scroll);
+                            Drag::Palette { part, rect, hue }
+                        }
+                        None => Drag::Press { x, y, action: None, edge: at_edge, at: now },
+                    },
                     Some((Action::Confirm(which), track)) if self.on_knob(track, x) => {
                         let knob_x = track.x + (track.w - track.h) * self.state.confirm;
                         Drag::Confirm { which, track, grab: x - knob_x }
@@ -352,6 +359,10 @@ impl App {
                 Drag::Slider(which, track) => {
                     self.set_slider(&t, which, track, x);
                     self.drag = Drag::Slider(which, track);
+                }
+                Drag::Palette { part, rect, hue } => {
+                    let hue = self.set_palette(&t, rect, part, hue, x, y + scroll);
+                    self.drag = Drag::Palette { part, rect, hue };
                 }
                 Drag::Confirm { which, track, grab } => {
                     let travel = (track.w - track.h).max(1.0);

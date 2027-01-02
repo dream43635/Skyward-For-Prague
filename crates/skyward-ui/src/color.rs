@@ -14,6 +14,71 @@ impl Rgba {
     pub const fn with_alpha(self, a: u8) -> Self {
         Self { a, ..self }
     }
+
+    /// Read an opaque colour written as `#RRGGBB`.
+    pub fn from_hex(text: &str) -> Option<Self> {
+        let hex = text.strip_prefix('#')?;
+        if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let channel = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).ok();
+        Some(Self::rgb(channel(0)?, channel(2)?, channel(4)?))
+    }
+
+    /// The opaque colour as `#RRGGBB`.
+    pub fn hex(self) -> String {
+        format!("#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
+    }
+
+    /// The ink that stays legible when written on this colour. The two
+    /// stock blues keep white text; pale warm colours take dark text.
+    pub fn readable_ink(self) -> Self {
+        let linear = |v: u8| {
+            let s = v as f32 / 255.0;
+            if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+        };
+        let luminance = 0.2126 * linear(self.r) + 0.7152 * linear(self.g) + 0.0722 * linear(self.b);
+        if luminance > 0.30 { Self::rgb(0, 0, 0) } else { Self::rgb(255, 255, 255) }
+    }
+
+    /// A colour from hue in turns (0 is red, 1/3 green, 2/3 blue), saturation
+    /// and value, both from 0 to 1.
+    pub fn from_hsv(hue: f32, saturation: f32, value: f32) -> Self {
+        let h = hue.rem_euclid(1.0) * 6.0;
+        let (s, v) = (saturation.clamp(0.0, 1.0), value.clamp(0.0, 1.0));
+        let c = v * s;
+        let x = c * (1.0 - (h % 2.0 - 1.0).abs());
+        let (r, g, b) = match (h.floor() as i32).rem_euclid(6) {
+            0 => (c, x, 0.0),
+            1 => (x, c, 0.0),
+            2 => (0.0, c, x),
+            3 => (0.0, x, c),
+            4 => (x, 0.0, c),
+            _ => (c, 0.0, x),
+        };
+        let m = v - c;
+        let channel = |part: f32| ((part + m) * 255.0).round().clamp(0.0, 255.0) as u8;
+        Self::rgb(channel(r), channel(g), channel(b))
+    }
+
+    /// This colour as hue in turns (0 is red), saturation and value.
+    pub fn hsv(self) -> (f32, f32, f32) {
+        let (r, g, b) = (self.r as f32 / 255.0, self.g as f32 / 255.0, self.b as f32 / 255.0);
+        let high = r.max(g).max(b);
+        let low = r.min(g).min(b);
+        let span = high - low;
+        if span <= 0.0 {
+            return (0.0, 0.0, high);
+        }
+        let sector = if high == r {
+            ((g - b) / span).rem_euclid(6.0)
+        } else if high == g {
+            (b - r) / span + 2.0
+        } else {
+            (r - g) / span + 4.0
+        };
+        (sector / 6.0, if high <= 0.0 { 0.0 } else { span / high }, high)
+    }
 }
 
 /// Linear blend from `a` (at 0) to `b` (at 1).

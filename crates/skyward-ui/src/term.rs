@@ -264,7 +264,7 @@ pub fn draw(c: &mut Canvas, t: &Theme, f: &Fonts, l: &Layout, term: Option<&Term
             }
             let on_cursor = cursor && (row, col) == (cursor_row, cursor_col);
             if on_cursor {
-                (fg, bg) = (t.pal.card, t.pal.accent);
+                (fg, bg) = (t.pal.on_accent, t.pal.accent);
             }
             if cell.dim() {
                 fg = mix(fg, bg, 0.45);
@@ -298,7 +298,7 @@ pub fn keys(c: &mut Canvas, t: &Theme, f: &Fonts, l: &Layout, keys: &[TermKey], 
     for (k, &key) in keys.iter().enumerate() {
         let r = Rect::new(m.margin + k as f32 * (w + gap), l.keys_top, w, h);
         let held = key == TermKey::Ctrl && ctrl;
-        let (fill, ink) = if held { (t.pal.accent, t.pal.card) } else { (t.pal.card, t.pal.text) };
+        let (fill, ink) = if held { (t.pal.accent, t.pal.on_accent) } else { (t.pal.card, t.pal.text) };
         c.fill_round_rect(r.x, r.y, r.w, r.h, m.dp(KEY_RADIUS_DP), fill);
         let label = match key {
             TermKey::Esc => "Esc",

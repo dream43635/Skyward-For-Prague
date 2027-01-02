@@ -28,6 +28,9 @@ pub struct State {
     /// start, where otherwise it is the one the system names.
     pub language_chosen: bool,
     pub dark: bool,
+    /// The user's accent colour; none keeps the stock blue of the light or
+    /// dark theme.
+    pub accent: Option<Rgba>,
     /// The name of the picture chosen as the backdrop, as the file was
     /// named when it was chosen; none for the plain theme colours.
     pub background_name: Option<String>,
@@ -349,6 +352,7 @@ impl Default for State {
             lang: Lang::Hans,
             language_chosen: false,
             dark: false,
+            accent: None,
             background_name: None,
             splash_name: None,
             background: None,

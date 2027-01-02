@@ -99,21 +99,21 @@ impl Tone {
         }
     }
 
-    /// White on the accent, as the network joined stands out on the WLAN
+    /// Text on the accent, as the network joined stands out on the WLAN
     /// page: what is not the title at 60%, the round button at 18%.
     pub fn lit(t: &Theme) -> Tone {
-        let (accent, white) = (t.pal.accent, Rgba::rgb(255, 255, 255));
-        let at = |k: f32| crate::color::mix(accent, white, k);
+        let (accent, ink) = (t.pal.accent, t.pal.on_accent);
+        let at = |k: f32| crate::color::mix(accent, ink, k);
         Tone {
             card: accent,
-            text: white,
+            text: ink,
             sub: at(0.6),
             value: at(0.6),
-            chevron: white,
+            chevron: ink,
             caption: at(0.6),
             faint: at(0.35),
             round: at(0.18),
-            round_mark: white,
+            round_mark: ink,
             updown: at(0.6),
         }
     }
@@ -1522,7 +1522,7 @@ pub fn dock_bar(t: &Theme, f: &Fonts, bg: Rgba, caption: Option<&str>, buttons: 
         let x = m.margin + k as f32 * (w + gap);
         let (fill, ink) = match look {
             DockButton::Plain => (t.pal.search, t.pal.text),
-            DockButton::Accent => (t.pal.accent, Rgba::rgb(255, 255, 255)),
+            DockButton::Accent => (t.pal.accent, t.pal.on_accent),
             DockButton::Danger => (t.pal.search, t.pal.danger),
             DockButton::Faint => (t.pal.search, t.pal.placeholder),
         };
@@ -1577,7 +1577,7 @@ pub fn button(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, label: &str) -> Re
     let w = (m.w as f32 - m.margin * 2.0).min(m.dp(420.0));
     let (x, h) = ((m.w as f32 - w) / 2.0, m.dp(48.0));
     c.fill_round_rect(x, top, w, h, h / 2.0, t.pal.accent);
-    c.text_center_in(&f.heading, label, x + w / 2.0, top + h / 2.0, m.row_title_px, Rgba::rgb(255, 255, 255), w - h / 2.0);
+    c.text_center_in(&f.heading, label, x + w / 2.0, top + h / 2.0, m.row_title_px, t.pal.on_accent, w - h / 2.0);
     Rect::new(x, top, w, h)
 }
 
@@ -2257,7 +2257,7 @@ pub fn switch(c: &mut Canvas, t: &Theme, right: f32, cy: f32, on: bool) {
     let x = right - w;
     c.fill_round_rect(x, cy - h / 2.0, w, h, h / 2.0, if on { t.pal.accent } else { t.pal.switch_off });
     let kx = if on { right - h / 2.0 } else { x + h / 2.0 };
-    c.fill_circle(kx, cy, k / 2.0, Rgba::rgb(255, 255, 255));
+    c.fill_circle(kx, cy, k / 2.0, if on { t.pal.on_accent } else { Rgba::rgb(255, 255, 255) });
 }
 
 /// The stock thick slider: a capsule track with the fill and a white knob
@@ -2269,7 +2269,7 @@ pub fn slider(c: &mut Canvas, t: &Theme, x: f32, top: f32, w: f32, value: f32) {
     c.fill_round_rect(x, top, w, h, h / 2.0, t.pal.track);
     let fw = w - travel * (1.0 - value.clamp(0.0, 1.0));
     c.fill_round_rect(x, top, fw, h, h / 2.0, t.pal.accent);
-    c.fill_circle(x + fw - h / 2.0, top + h / 2.0, m.slider_knob / 2.0, Rgba::rgb(255, 255, 255));
+    c.fill_circle(x + fw - h / 2.0, top + h / 2.0, m.slider_knob / 2.0, t.pal.on_accent);
 }
 
 /// Where a slider card ends, its track, and the row under the slider.
@@ -2285,6 +2285,8 @@ pub enum Caption {
     Sun,
     /// A phone between the lines of its shaking.
     Vibrate,
+    /// A sample dot in the colour the slider edits.
+    Accent,
 }
 
 /// Card with a monochrome icon caption, a slider, and an optional row below.
@@ -2325,6 +2327,10 @@ pub fn slider_card(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, caption: Capt
                 }
             }
         }
+        Caption::Accent => {
+            c.fill_circle(scx, lcy, m.dp(8.0), t.pal.accent);
+            c.stroke_circle(scx, lcy, m.dp(8.6), m.dp(1.4), t.pal.chevron);
+        }
     }
     // The caption is set like the account name, in the softer text colour.
     c.text_vc(&f.heading, label, card_x + m.dp(53.7), lcy, m.account_title_px, t.pal.info, None);
@@ -2358,9 +2364,10 @@ pub fn confirm(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, label: &str, dang
     }
     c.fill_circle(kcx, kcy, k / 2.0, accent);
     let s = k * 0.3;
-    c.line(kcx - s * 0.5, kcy, kcx + s * 0.5, kcy, m.stroke, Rgba::rgb(255, 255, 255));
-    c.line(kcx + s * 0.5, kcy, kcx + s * 0.05, kcy - s * 0.45, m.stroke, Rgba::rgb(255, 255, 255));
-    c.line(kcx + s * 0.5, kcy, kcx + s * 0.05, kcy + s * 0.45, m.stroke, Rgba::rgb(255, 255, 255));
+    let ink = if danger { Rgba::rgb(255, 255, 255) } else { t.pal.on_accent };
+    c.line(kcx - s * 0.5, kcy, kcx + s * 0.5, kcy, m.stroke, ink);
+    c.line(kcx + s * 0.5, kcy, kcx + s * 0.05, kcy - s * 0.45, m.stroke, ink);
+    c.line(kcx + s * 0.5, kcy, kcx + s * 0.05, kcy + s * 0.45, m.stroke, ink);
     Rect::new(x, top, w, h)
 }
 
@@ -2521,7 +2528,7 @@ pub fn keypad(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, pressed: 
             Cap::Backspace => c.text_center_in(&f.body, l.pick(texts::keyboard::DELETE), cx, cy, m.row_title_px, t.pal.accent, r.w),
             _ => {
                 let room = r.w - m.dp(PAD_WORD_INSET_DP) * 2.0;
-                c.text_center_in(&f.heading, l.pick(texts::keyboard::CONFIRM), cx, cy, m.row_title_px, Rgba::rgb(255, 255, 255), room);
+                c.text_center_in(&f.heading, l.pick(texts::keyboard::CONFIRM), cx, cy, m.row_title_px, t.pal.on_accent, room);
             }
         }
     }
@@ -3230,8 +3237,8 @@ pub fn check_circle(c: &mut Canvas, t: &Theme, cx: f32, cy: f32, on: bool) {
     if on {
         c.fill_circle(cx, cy, d / 2.0, t.pal.accent);
         let s = d * 0.5;
-        c.line(cx - s * 0.42, cy + s * 0.02, cx - s * 0.1, cy + s * 0.32, m.stroke, Rgba::rgb(255, 255, 255));
-        c.line(cx - s * 0.1, cy + s * 0.32, cx + s * 0.44, cy - s * 0.3, m.stroke, Rgba::rgb(255, 255, 255));
+        c.line(cx - s * 0.42, cy + s * 0.02, cx - s * 0.1, cy + s * 0.32, m.stroke, t.pal.on_accent);
+        c.line(cx - s * 0.1, cy + s * 0.32, cx + s * 0.44, cy - s * 0.3, m.stroke, t.pal.on_accent);
     } else {
         c.stroke_circle(cx, cy, d / 2.0 - m.dp(1.0), m.dp(2.0), t.pal.switch_off);
     }
@@ -3388,7 +3395,7 @@ pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer: 
                 c.text_center(&f.heading, &label.to_string(), cx, cy, glyph_px, ink);
             }
             Cap::Space => c.text_center_in(&f.body, l.pick(texts::keyboard::SPACE), cx, cy, m.sub_px, ink, r.w - inset * 2.0),
-            Cap::Enter => c.text_center_in(&f.heading, enter, cx, cy, m.sub_px, Rgba::rgb(255, 255, 255), r.w - inset * 2.0),
+            Cap::Enter => c.text_center_in(&f.heading, enter, cx, cy, m.sub_px, t.pal.on_accent, r.w - inset * 2.0),
             Cap::Show(Layer::Digits) => c.text_center(&f.heading, "123", cx, cy, m.sub_px, ink),
             Cap::Show(Layer::Symbols) => c.text_center(&f.heading, "#+=", cx, cy, m.sub_px, ink),
             Cap::Show(_) => c.text_center(&f.heading, "abc", cx, cy, m.sub_px, ink),

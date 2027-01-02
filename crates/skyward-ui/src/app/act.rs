@@ -57,6 +57,12 @@ impl App {
                     self.refresh();
                 }
             }
+            Action::Accent(color) => {
+                if self.state.accent != color {
+                    self.state.accent = color;
+                    self.refresh();
+                }
+            }
             // The switch moves at once; the runtime then tells how the WLAN
             // came up, or went off. How it was turned is kept between
             // starts.
@@ -209,7 +215,7 @@ impl App {
             // A reset that cannot start yet says what it waits for.
             Action::Confirm(Confirm::FactoryReset) if self.reset_waits(now) => {}
             Action::Confirm(_) => self.say(l.pick(texts::toast::SLIDE_RIGHT), now),
-            Action::Slider(_) | Action::Pattern => {}
+            Action::Slider(_) | Action::Palette | Action::Pattern => {}
             Action::Sideload => match self.state.install {
                 Install::Idle | Install::Finished { .. } => {
                     self.begin_install(Install::Starting, Source::Computer, None);

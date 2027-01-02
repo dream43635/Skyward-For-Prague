@@ -11,6 +11,19 @@ pub enum Slider {
     Brightness,
     /// How strongly the motor taps.
     Vibration,
+    /// The three channels of the user's accent colour.
+    AccentRed,
+    AccentGreen,
+    AccentBlue,
+}
+
+/// The two places a finger can pick a colour on the wheel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PalettePart {
+    /// The rainbow ring around the outside, choosing the hue.
+    Hue,
+    /// The square inside it, choosing saturation across and brightness down.
+    Tone,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -435,6 +448,9 @@ impl App {
         match which {
             Slider::Brightness => slider_place(self.state.brightness),
             Slider::Vibration => self.state.vibration,
+            Slider::AccentRed => self.theme().pal.accent.r as f32 / 255.0,
+            Slider::AccentGreen => self.theme().pal.accent.g as f32 / 255.0,
+            Slider::AccentBlue => self.theme().pal.accent.b as f32 / 255.0,
         }
     }
 
@@ -443,9 +459,23 @@ impl App {
     /// again.
     pub(super) fn set_level(&mut self, t: &Theme, which: Slider, track: Rect, level: f32) {
         let level = level.clamp(0.0, 1.0);
+        if matches!(which, Slider::AccentRed | Slider::AccentGreen | Slider::AccentBlue) {
+            let mut color = self.theme().pal.accent;
+            let channel = (level * 255.0).round() as u8;
+            match which {
+                Slider::AccentRed => color.r = channel,
+                Slider::AccentGreen => color.g = channel,
+                Slider::AccentBlue => color.b = channel,
+                _ => unreachable!(),
+            }
+            self.state.accent = Some(crate::color::Rgba::rgb(color.r, color.g, color.b));
+            self.refresh();
+            return;
+        }
         match which {
             Slider::Brightness => self.state.brightness = brightness_at(level),
             Slider::Vibration => self.state.vibration = level,
+            Slider::AccentRed | Slider::AccentGreen | Slider::AccentBlue => unreachable!(),
         }
         if let Some(fr) = self.frame.as_mut() {
             fr.canvas.fill_rect(track.x, track.y, track.w, track.h, t.pal.card);
@@ -453,6 +483,46 @@ impl App {
         }
         self.layer = None;
         self.dirty = true;
+    }
+
+    /// Which part of the colour wheel a point on the page lands on: the hue
+    /// ring, the tone square inside it, or neither.
+    pub(super) fn palette_part(&self, t: &Theme, rect: Rect, x: f32, y: f32) -> Option<PalettePart> {
+        let g = crate::pages::palette_layout(t, rect);
+        let (dx, dy) = (x - g.cx, y - g.cy);
+        let distance = (dx * dx + dy * dy).sqrt();
+        if distance <= g.radius && distance >= g.inner {
+            Some(PalettePart::Hue)
+        } else if dx.abs() <= g.half && dy.abs() <= g.half {
+            Some(PalettePart::Tone)
+        } else {
+            None
+        }
+    }
+
+    /// Pick the accent at a point on the colour wheel. On the hue ring the
+    /// colour takes full saturation and brightness; on the tone square it
+    /// keeps `hue` turns and takes saturation across and brightness down.
+    /// Returns the hue now being edited, so dragging through grey keeps it.
+    pub(super) fn set_palette(&mut self, t: &Theme, rect: Rect, part: PalettePart, hue: f32, x: f32, y: f32) -> f32 {
+        let g = crate::pages::palette_layout(t, rect);
+        let (dx, dy) = (x - g.cx, y - g.cy);
+        let (hue, color) = match part {
+            PalettePart::Hue => {
+                let hue = dy.atan2(dx).rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
+                (hue, Rgba::from_hsv(hue, 1.0, 1.0))
+            }
+            PalettePart::Tone => {
+                let saturation = ((dx / g.half + 1.0) * 0.5).clamp(0.0, 1.0);
+                let value = (1.0 - (dy / g.half + 1.0) * 0.5).clamp(0.0, 1.0);
+                (hue, Rgba::from_hsv(hue, saturation, value))
+            }
+        };
+        if self.state.accent != Some(color) {
+            self.state.accent = Some(color);
+            self.refresh();
+        }
+        hue
     }
 }
 
