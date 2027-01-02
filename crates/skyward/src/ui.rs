@@ -2202,6 +2202,13 @@ impl<'a> Pages<'a> {
             }
         };
         app.take_settings(kept.held(), named);
+        // A charger may already be powering the phone before the pages come
+        // up. The battery readings that follow report no change then, so take
+        // the absent previous reading as unplugged and let the first Home
+        // screen show the same charging animation as a cable going in later.
+        if first == Screen::Home {
+            plug(&mut app, &None, &info.battery, monotonic_ms())?;
+        }
         let (width, height) = app.screen_size();
         match crate::background::load(width, height) {
             Ok(picture) => app.restore_background(picture),
