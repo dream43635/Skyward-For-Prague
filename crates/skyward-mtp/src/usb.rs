@@ -26,13 +26,17 @@ const EP_EVENT: &str = "/dev/usb-ffs/mtp/ep3";
 
 /// How much one transfer of a file moves: two of these take turns, one on
 /// the bus while the other is read from the file or written to it. Below
-/// what any UDC takes: MediaTek's MTU3 refuses a request longer than
-/// 0xffffc bytes (`req length > supported MAX`), and a whole mebibyte
-/// misses the cut by four.
-const CHUNK: usize = 512 << 10;
+/// what any UDC takes: MediaTek's MTU3 refuses a request longer than its
+/// single-GPD limit of 65532 bytes. Its warning reports the larger gen2cp
+/// limit (0xffffc), but the driver still checks this smaller bound first.
+/// Keep the chunk aligned to a SuperSpeed bulk packet (1024 bytes) so
+/// every transfer the receive loop asks for fits.
+const CHUNK: usize = 63 << 10;
 
 /// What a command is read into; one is a single short packet.
 const COMMAND_MAX: usize = 512;
+
+const _: () = assert!(CHUNK <= 65532 && CHUNK % 1024 == 0);
 
 // From linux/usb/functionfs.h and linux/usb/ch9.h.
 const DESCRIPTORS_MAGIC_V2: u32 = 3;
